@@ -356,7 +356,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Get diagram",
       description:
-        'Read a diagram by id (or Diagram Card id): typed graph nodes and edges with stable ids, generated Mermaid source, source hash, theme, layout info and revision. Nodes carry id, kind (shape/icon/group/legend/note), shape (box/diamond/pill/cylinder/document/cloud for shapes), icon (Iconify name or custom:<id> for icons), label, optional text/items for notes and legends, x, y, w, h, optional parentId for nested groups, and optional style overrides. Edges carry id, from, to, label, style (solid/dashed), optional override, arrow (forward/back/both/none) and routing (elbow/straight/arc). theme carries the color preset (pastel/bold/outline) and typeface (rough/clean/mono). Decorated nodes and edges also carry gifAssetId and gifPlacement (nodes: "tile" | "background"; edges: "midpoint" | "head"). GIF Decorations stay canvas-only: Mermaid is unchanged except an optional trailing %% gif comment.',
+        'Read a diagram by id (or Diagram Card id): diagram_type, title, read_only, typed graph nodes and edges with stable ids, Mermaid/source text, source hash, theme, layout info and revision. Native types (flowchart, architecture, freeform) have read_only false and a typed graph; Mermaid is generated from the graph. Read-only import types (sequence, er, bpmn, class) have read_only true, an empty graph, and mermaid/source_text equal to the persisted Mermaid source that the Web UI renders. Nodes carry id, kind (shape/icon/group/legend/note), shape (box/diamond/pill/cylinder/document/cloud for shapes), icon (Iconify name or custom:<id> for icons), label, optional text/items for notes and legends, x, y, w, h, optional parentId for nested groups, and optional style overrides. Edges carry id, from, to, label, style (solid/dashed), optional override, arrow (forward/back/both/none) and routing (elbow/straight/arc). theme carries the color preset (pastel/bold/outline) and typeface (rough/clean/mono). Decorated nodes and edges also carry gifAssetId and gifPlacement (nodes: "tile" | "background"; edges: "midpoint" | "head"). GIF Decorations stay canvas-only: Mermaid is unchanged except an optional trailing %% gif comment.',
       inputSchema: {
         garden_id: z
           .string()
@@ -376,6 +376,97 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           `/api/diagrams/${encodeURIComponent(diagram_id)}`,
         );
         return payload.diagram;
+      }),
+  );
+
+  server.registerTool(
+    "apply_mermaid",
+    {
+      title: "Apply Mermaid to a diagram",
+      description:
+        "Parse, diff and apply Mermaid text to a native diagram by stable node and edge ids (add, remove, rename/relabel, reconnect, shape/icon/label/edge-style changes) in one transaction, one change row and one undo step. Keeps untouched node positions, node sizes, edge routing, GIF Decorations and other canvas-only data; newly added nodes are auto-placed. Edges may carry stable ids as `from e1@--> to`; plain Mermaid edges without ids try to reuse an existing edge between the same nodes, and new edges get stable e1, e2... ids. Flowchart/graph source works for every native type (flowchart, architecture, freeform); architecture-beta is accepted too. Mermaid theme lines (classDef pastel/bold/outline and rough/clean/mono typefaces), style lines and linkStyle overrides update theme and per-element styles. Invalid Mermaid syntax, unsupported shapes, non-connectable edges or icons fail with invalid and leave the diagram unchanged. Read-only types (sequence, er, bpmn, class) fail with invalid. Optional expected_rev mismatch fails with stale_rev.",
+      inputSchema: {
+        garden_id: gardenIdSchema,
+        diagram_id: z.string().describe("Native diagram id (or Diagram Card id)."),
+        source: z.string().describe("Mermaid source to parse and apply."),
+        expected_rev: z
+          .number()
+          .int()
+          .optional()
+          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+      },
+      annotations: writeAnnotations,
+    },
+    async ({ garden_id, diagram_id, source, expected_rev }) =>
+      runTool(async () => {
+        deps.resolveGarden(garden_id);
+        const runtime = await deps.connectDaemon();
+        const payload = await deps.request<{
+          diagram: DiagramDto;
+          changed: boolean;
+          diff: Record<string, string[]>;
+          rev: number;
+          change_rev: number | null;
+          summary: string;
+        }>(runtime, "POST", `/api/diagrams/${encodeURIComponent(diagram_id)}/mermaid`, {
+          source,
+          expected_rev,
+        });
+        return {
+          ok: true,
+          ids: [payload.diagram.id],
+          changed: payload.changed,
+          diff: payload.diff,
+          rev: payload.rev,
+          change_rev: payload.change_rev,
+          summary: payload.summary,
+          diagram: payload.diagram,
+        };
+      }),
+  );
+
+  server.registerTool(
+    "import_mermaid",
+    {
+      title: "Import Mermaid as a Diagram Card",
+      description:
+        "Create a new Diagram Card on a Board from Mermaid source and persist its source and rendered state. Native imports become editable diagrams: flowchart/graph -> flowchart; architecture-beta -> architecture; a first `%% freeform` comment marker followed by flowchart/graph -> freeform. Read-only imports persist source for Mermaid SVG rendering without native node/edge editing: sequenceDiagram -> sequence, erDiagram -> er, classDiagram -> class, and a first `%% bpmn` marker followed by a valid flowchart/graph diagram -> bpmn. Optional title, x and y position the Card. Invalid or unsupported Mermaid fails with invalid; missing Board fails with not_found; read-only Garden fails with forbidden.",
+      inputSchema: {
+        garden_id: gardenIdSchema,
+        board_id: z.string().describe("Board id that will own the new Diagram Card."),
+        source: z.string().describe("Mermaid source to import."),
+        title: z.string().optional().describe("Diagram Card title."),
+        x: z.number().optional().describe("Card position on the board."),
+        y: z.number().optional().describe("Card position on the board."),
+      },
+      annotations: writeAnnotations,
+    },
+    async ({ garden_id, board_id, source, title, x, y }) =>
+      runTool(async () => {
+        deps.resolveGarden(garden_id);
+        const runtime = await deps.connectDaemon();
+        const payload = await deps.request<{
+          diagram: DiagramDto;
+          card: CardDto;
+          summary: string;
+          change_rev: number;
+        }>(runtime, "POST", `/api/boards/${encodeURIComponent(board_id)}/diagrams/import`, {
+          source,
+          title,
+          x,
+          y,
+        });
+        return {
+          ok: true,
+          id: payload.diagram.id,
+          diagram_id: payload.diagram.id,
+          card_id: payload.card.id,
+          ids: [payload.diagram.id, payload.card.id],
+          rev: payload.diagram.rev,
+          change_rev: payload.change_rev,
+          summary: payload.summary,
+          diagram: payload.diagram,
+        };
       }),
   );
 

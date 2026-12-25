@@ -16,6 +16,8 @@ export * from "./gifs";
 export * from "./history";
 export * from "./icons";
 export * from "./mermaid";
+export * from "./mermaidApply";
+export * from "./mermaidParse";
 export * from "./migrations";
 export * from "./outline";
 export * from "./patchBoard";

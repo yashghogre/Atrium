@@ -505,6 +505,7 @@ export interface DiagramView {
   diagram_type: string;
   title: string;
   rev: number;
+  read_only?: boolean;
   graph: { nodes: DiagramNodeView[]; edges: DiagramEdgeView[] };
   mermaid: string;
   source_text: string;
@@ -674,6 +675,64 @@ export function callGetDiagram(
   args: { diagram_id: string; garden_id?: string },
 ): Promise<ToolCallOutcome<DiagramView>> {
   return callTool<DiagramView>(session, "get_diagram", args);
+}
+
+export interface MermaidDiagramDiff {
+  added_nodes: string[];
+  removed_nodes: string[];
+  updated_nodes: string[];
+  added_edges: string[];
+  removed_edges: string[];
+  updated_edges: string[];
+}
+
+export interface ApplyMermaidResult {
+  ok: boolean;
+  ids: string[];
+  changed: boolean;
+  diff: MermaidDiagramDiff;
+  rev: number;
+  change_rev: number | null;
+  summary: string;
+  diagram: DiagramView;
+}
+
+export interface ImportMermaidResult {
+  ok: boolean;
+  id: string;
+  diagram_id: string;
+  card_id: string;
+  ids: string[];
+  rev: number;
+  change_rev: number;
+  summary: string;
+  diagram: DiagramView;
+}
+
+export function callApplyMermaid(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    source: string;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<ApplyMermaidResult>> {
+  return callTool<ApplyMermaidResult>(session, "apply_mermaid", args);
+}
+
+export function callImportMermaid(
+  session: McpSession,
+  args: {
+    board_id: string;
+    source: string;
+    title?: string;
+    x?: number;
+    y?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<ImportMermaidResult>> {
+  return callTool<ImportMermaidResult>(session, "import_mermaid", args);
 }
 
 export function callSetDiagramTheme(

@@ -113,6 +113,8 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
     "delete_diagram_elements",
     "layout_diagram",
     "get_diagram",
+    "apply_mermaid",
+    "import_mermaid",
     "set_diagram_theme",
     "create_garden",
     "patch_board",

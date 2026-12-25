@@ -3385,3 +3385,141 @@ button {
 .diagramNode-group {
   cursor: move;
 }
+
+/* ---------- Mermaid panel, import dialog and read-only diagrams ---------- */
+.diagramReadOnlyBadge {
+  font-size: 10px;
+  font-weight: 650;
+  color: #9fb0c8;
+  letter-spacing: 0.02em;
+  margin-right: 2px;
+}
+
+.diagramMermaidPanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  padding: 8px;
+  border: 1px solid #2e3a4f;
+  border-radius: 9px;
+  background: #0f131a;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.mermaidPanelBar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mermaidPanelTitle {
+  margin-right: auto;
+  font-size: 10px;
+  font-weight: 700;
+  color: #9fb0c8;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mermaidPanelPre {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: #0b0f15;
+  color: #dbe4f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.mermaidPanelCode {
+  margin: 0;
+  font: inherit;
+  white-space: pre;
+}
+
+.mermaidPanelText {
+  flex: 1;
+  min-height: 120px;
+  width: 100%;
+  resize: none;
+  padding: 8px;
+  border: 1px solid #2e3a4f;
+  border-radius: 6px;
+  background: #0b0f15;
+  color: #eef2f8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.mermaidPanelText:focus {
+  outline: none;
+  border-color: #8ce99a;
+}
+
+.mermaidPanelError,
+.mermaidRenderError {
+  flex: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.mermaidRenderWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+
+.mermaidRender {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+
+.mermaidRender svg {
+  max-width: 100%;
+  max-height: 100%;
+  height: auto;
+}
+
+.mermaidImportDialog {
+  width: min(620px, 100%);
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: import dialog textarea styled beside the diagram editor rules */
+.mermaidImportForm textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #101016;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: import dialog textarea focus styled beside the diagram editor rules */
+.mermaidImportForm textarea:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}

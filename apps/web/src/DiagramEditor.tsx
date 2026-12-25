@@ -30,6 +30,8 @@ import {
   wrapDiagramText,
 } from "./diagramTheme";
 import { IconPicker } from "./IconPicker";
+import { MermaidPanel } from "./MermaidPanel";
+import { MermaidRender } from "./MermaidRender";
 import { useAtrium } from "./store";
 
 interface DiagramEditorProps {
@@ -214,6 +216,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   const [gardenId, setGardenId] = useState<string | null>(null);
   const [iconData, setIconData] = useState<Record<string, IconData>>({});
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [mermaidOpen, setMermaidOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const diagramRef = useRef<DiagramDto | null>(null);
   diagramRef.current = diagram;
@@ -383,6 +386,27 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       ...patch,
       expected_rev: current.rev,
     });
+  }
+
+  async function applyMermaidSource(nextSource: string): Promise<string | null> {
+    const current = diagramRef.current;
+    const currentToken = useAtrium.getState().token;
+    if (!current || !currentToken) return "The diagram is not loaded yet.";
+    try {
+      const payload = await apiRequest<{ diagram: DiagramDto; summary: string }>(
+        currentToken,
+        `/api/diagrams/${encodeURIComponent(current.id)}/mermaid`,
+        {
+          method: "POST",
+          body: { source: nextSource, expected_rev: current.rev },
+        },
+      );
+      setDiagram(payload.diagram);
+      setError(null);
+      return null;
+    } catch (err) {
+      return errorText(err);
+    }
   }
 
   async function deleteElements(ids: string[]): Promise<void> {
@@ -771,6 +795,38 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     return (
       <div className="diagramLoading" role="status">
         {loadError ? `Couldn't load the diagram: ${loadError}` : "Loading diagram…"}
+      </div>
+    );
+  }
+
+  if (diagram.read_only) {
+    return (
+      <div
+        className="diagramEditor diagramReadOnly"
+        data-diagram-type={diagram.diagram_type}
+        data-read-only="true"
+      >
+        <div className="diagramToolbar" role="toolbar" aria-label="Diagram tools">
+          <span className="diagramReadOnlyBadge">{diagram.diagram_type} · read-only</span>
+          <button
+            type="button"
+            className="diagramTool"
+            aria-label="Mermaid"
+            aria-pressed={mermaidOpen}
+            onClick={() => setMermaidOpen((open) => !open)}
+          >
+            &lt;&gt;
+          </button>
+        </div>
+        {mermaidOpen ? (
+          <MermaidPanel source={diagram.mermaid} readOnly onClose={() => setMermaidOpen(false)} />
+        ) : (
+          <MermaidRender
+            source={diagram.mermaid}
+            diagramId={diagram.id}
+            diagramType={diagram.diagram_type}
+          />
+        )}
       </div>
     );
   }
@@ -1360,6 +1416,15 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         >
           Tidy
         </button>
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Mermaid"
+          aria-pressed={mermaidOpen}
+          onClick={() => setMermaidOpen((open) => !open)}
+        >
+          &lt;&gt;
+        </button>
         <label className="diagramThemeField">
           <span>Theme</span>
           <select
@@ -1420,180 +1485,191 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         </div>
       ) : null}
 
-      <div
-        className="diagramCanvas"
-        style={palette.canvas === "transparent" ? undefined : { background: palette.canvas }}
-      >
-        <GifDecorationCanvas
-          layer="node"
-          graph={graph}
-          viewWidth={viewWidth}
-          viewHeight={viewHeight}
-          token={token}
+      {mermaidOpen ? (
+        <MermaidPanel
+          source={diagram.mermaid}
+          readOnly={false}
+          onApply={applyMermaidSource}
+          onClose={() => setMermaidOpen(false)}
         />
-        <svg
-          ref={svgRef}
-          className="diagramSvg"
-          viewBox={`0 0 ${viewWidth} ${viewHeight}`}
-          preserveAspectRatio="xMidYMid meet"
-          aria-label={`${diagram.diagram_type} diagram`}
-          onPointerDown={onSvgPointerDown}
+      ) : (
+        <div
+          className="diagramCanvas"
+          style={palette.canvas === "transparent" ? undefined : { background: palette.canvas }}
         >
-          <defs>
-            <marker
-              id={`${markerPrefix}-end`}
-              viewBox="0 0 10 10"
-              refX="9"
-              refY="5"
-              markerWidth="7"
-              markerHeight="7"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 0 L 10 5 L 0 10 z" fill={palette.edge} />
-            </marker>
-            <marker
-              id={`${markerPrefix}-start`}
-              viewBox="0 0 10 10"
-              refX="1"
-              refY="5"
-              markerWidth="7"
-              markerHeight="7"
-              orient="auto-start-reverse"
-            >
-              <path d="M 10 0 L 0 5 L 10 10 z" fill={palette.edge} />
-            </marker>
-            {rough ? (
-              <filter id={`${markerPrefix}-rough`} x="-5%" y="-5%" width="110%" height="110%">
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.018"
-                  numOctaves="2"
-                  seed="7"
-                  result="noise"
-                />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="noise"
-                  scale="3"
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                />
-              </filter>
-            ) : null}
-          </defs>
-
-          {groups.map((node) => renderNode(node))}
-
-          {graph.edges.map((edge) => {
-            const from = nodeById.get(edge.from);
-            const to = nodeById.get(edge.to);
-            if (!from || !to) return null;
-            const geometry = edgeGeometry(edge, from, to);
-            const selected = selectedEdgeId === edge.id;
-            const markerEnd =
-              edge.arrow === "forward" || edge.arrow === "both"
-                ? `url(#${markerPrefix}-end)`
-                : undefined;
-            const markerStart =
-              edge.arrow === "back" || edge.arrow === "both"
-                ? `url(#${markerPrefix}-start)`
-                : undefined;
-            const fromLabel = from.label || from.id;
-            const toLabel = to.label || to.id;
-            const labelLength = edge.label.length;
-            const edgeColor =
-              styleColor(edge.override?.color) ?? styleColor(edge.override?.stroke) ?? palette.edge;
-            const edgeWidth =
-              typeof edge.override?.width === "number" && Number.isFinite(edge.override.width)
-                ? Math.max(1, edge.override.width)
-                : selected
-                  ? 2.6
-                  : 2;
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: SVG edge groups use the graphics button role
-              <g
-                key={edge.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`Edge ${fromLabel} to ${toLabel}${edge.label ? `: ${edge.label}` : ""}${edge.gifAssetId ? ", GIF decoration" : ""}`}
-                data-edge-id={edge.id}
-                data-edge-routing={edge.routing}
-                data-edge-style={edge.style}
-                data-edge-arrow={edge.arrow}
-                data-gif-decoration={
-                  edge.gifAssetId ? (edge.gifPlacement ?? "midpoint") : undefined
-                }
-                data-edge-color={
-                  typeof edge.override?.color === "string" ? edge.override.color : undefined
-                }
-                className={`diagramEdge${selected ? " selected" : ""}`}
-                onPointerDown={(event) => onEdgePointerDown(event, edge)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSelectedEdgeId(edge.id);
-                  setSelectedNodeId(null);
-                  setEdgeLabelDraft(edge.label);
-                }}
+          <GifDecorationCanvas
+            layer="node"
+            graph={graph}
+            viewWidth={viewWidth}
+            viewHeight={viewHeight}
+            token={token}
+          />
+          <svg
+            ref={svgRef}
+            className="diagramSvg"
+            viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+            preserveAspectRatio="xMidYMid meet"
+            aria-label={`${diagram.diagram_type} diagram`}
+            onPointerDown={onSvgPointerDown}
+          >
+            <defs>
+              <marker
+                id={`${markerPrefix}-end`}
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
               >
-                <path
-                  className="diagramEdgeHit"
-                  d={geometry.path}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={16}
-                  pointerEvents="stroke"
-                />
-                <path
-                  className="diagramEdgeLine"
-                  d={geometry.path}
-                  fill="none"
-                  stroke={selected ? "#8ce99a" : edgeColor}
-                  strokeWidth={edgeWidth}
-                  strokeDasharray={edge.style === "dashed" ? "7 6" : undefined}
-                  markerEnd={markerEnd}
-                  markerStart={markerStart}
-                  filter={roughFilter}
-                  pointerEvents="none"
-                />
-                {edge.label ? (
-                  <g pointerEvents="none">
-                    <rect
-                      x={geometry.label.x - (labelLength * 3.4 + 7)}
-                      y={geometry.label.y - 12}
-                      width={labelLength * 6.8 + 14}
-                      height={17}
-                      rx={4}
-                      fill={palette.edgeLabelBg}
-                      opacity={0.92}
-                    />
-                    <text
-                      className="diagramEdgeLabel"
-                      x={geometry.label.x}
-                      y={geometry.label.y}
-                      textAnchor="middle"
-                      fontSize={11}
-                      fill={palette.edgeLabelText}
-                    >
-                      {edge.label}
-                    </text>
-                  </g>
-                ) : null}
-              </g>
-            );
-          })}
+                <path d="M 0 0 L 10 5 L 0 10 z" fill={palette.edge} />
+              </marker>
+              <marker
+                id={`${markerPrefix}-start`}
+                viewBox="0 0 10 10"
+                refX="1"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M 10 0 L 0 5 L 10 10 z" fill={palette.edge} />
+              </marker>
+              {rough ? (
+                <filter id={`${markerPrefix}-rough`} x="-5%" y="-5%" width="110%" height="110%">
+                  <feTurbulence
+                    type="fractalNoise"
+                    baseFrequency="0.018"
+                    numOctaves="2"
+                    seed="7"
+                    result="noise"
+                  />
+                  <feDisplacementMap
+                    in="SourceGraphic"
+                    in2="noise"
+                    scale="3"
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                  />
+                </filter>
+              ) : null}
+            </defs>
 
-          {otherNodes.map((node) => renderNode(node))}
-        </svg>
-        <GifDecorationCanvas
-          layer="edge"
-          graph={graph}
-          viewWidth={viewWidth}
-          viewHeight={viewHeight}
-          token={token}
-        />
-      </div>
+            {groups.map((node) => renderNode(node))}
+
+            {graph.edges.map((edge) => {
+              const from = nodeById.get(edge.from);
+              const to = nodeById.get(edge.to);
+              if (!from || !to) return null;
+              const geometry = edgeGeometry(edge, from, to);
+              const selected = selectedEdgeId === edge.id;
+              const markerEnd =
+                edge.arrow === "forward" || edge.arrow === "both"
+                  ? `url(#${markerPrefix}-end)`
+                  : undefined;
+              const markerStart =
+                edge.arrow === "back" || edge.arrow === "both"
+                  ? `url(#${markerPrefix}-start)`
+                  : undefined;
+              const fromLabel = from.label || from.id;
+              const toLabel = to.label || to.id;
+              const labelLength = edge.label.length;
+              const edgeColor =
+                styleColor(edge.override?.color) ??
+                styleColor(edge.override?.stroke) ??
+                palette.edge;
+              const edgeWidth =
+                typeof edge.override?.width === "number" && Number.isFinite(edge.override.width)
+                  ? Math.max(1, edge.override.width)
+                  : selected
+                    ? 2.6
+                    : 2;
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: SVG edge groups use the graphics button role
+                <g
+                  key={edge.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Edge ${fromLabel} to ${toLabel}${edge.label ? `: ${edge.label}` : ""}${edge.gifAssetId ? ", GIF decoration" : ""}`}
+                  data-edge-id={edge.id}
+                  data-edge-routing={edge.routing}
+                  data-edge-style={edge.style}
+                  data-edge-arrow={edge.arrow}
+                  data-gif-decoration={
+                    edge.gifAssetId ? (edge.gifPlacement ?? "midpoint") : undefined
+                  }
+                  data-edge-color={
+                    typeof edge.override?.color === "string" ? edge.override.color : undefined
+                  }
+                  className={`diagramEdge${selected ? " selected" : ""}`}
+                  onPointerDown={(event) => onEdgePointerDown(event, edge)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSelectedEdgeId(edge.id);
+                    setSelectedNodeId(null);
+                    setEdgeLabelDraft(edge.label);
+                  }}
+                >
+                  <path
+                    className="diagramEdgeHit"
+                    d={geometry.path}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={16}
+                    pointerEvents="stroke"
+                  />
+                  <path
+                    className="diagramEdgeLine"
+                    d={geometry.path}
+                    fill="none"
+                    stroke={selected ? "#8ce99a" : edgeColor}
+                    strokeWidth={edgeWidth}
+                    strokeDasharray={edge.style === "dashed" ? "7 6" : undefined}
+                    markerEnd={markerEnd}
+                    markerStart={markerStart}
+                    filter={roughFilter}
+                    pointerEvents="none"
+                  />
+                  {edge.label ? (
+                    <g pointerEvents="none">
+                      <rect
+                        x={geometry.label.x - (labelLength * 3.4 + 7)}
+                        y={geometry.label.y - 12}
+                        width={labelLength * 6.8 + 14}
+                        height={17}
+                        rx={4}
+                        fill={palette.edgeLabelBg}
+                        opacity={0.92}
+                      />
+                      <text
+                        className="diagramEdgeLabel"
+                        x={geometry.label.x}
+                        y={geometry.label.y}
+                        textAnchor="middle"
+                        fontSize={11}
+                        fill={palette.edgeLabelText}
+                      >
+                        {edge.label}
+                      </text>
+                    </g>
+                  ) : null}
+                </g>
+              );
+            })}
+
+            {otherNodes.map((node) => renderNode(node))}
+          </svg>
+          <GifDecorationCanvas
+            layer="edge"
+            graph={graph}
+            viewWidth={viewWidth}
+            viewHeight={viewHeight}
+            token={token}
+          />
+        </div>
+      )}
 
       {selectedEdge ? (
         <fieldset className="diagramEdgeEditor" aria-label="Edge editor">

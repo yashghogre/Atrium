@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   addDiagramNodes,
+  applyMermaid,
   CardError,
   connectDiagramNodes,
   createDiagram,
@@ -11,6 +12,7 @@ import {
   type GardenStore,
   getDiagram,
   iconDataForNames,
+  importMermaid,
   layoutDiagram,
   listGardens,
   openGardenStore,
@@ -74,6 +76,28 @@ export async function handleDiagramRoute(
   const pathname = url.pathname;
   const method = request.method;
   try {
+    const importMatch = /^\/api\/boards\/([^/]+)\/diagrams\/import$/.exec(pathname);
+    if (importMatch) {
+      if (method !== "POST") {
+        return jsonError(405, "method_not_allowed", "Only POST is supported.");
+      }
+      const boardId = decodePart(importMatch[1] as string);
+      const body = await readJsonObject(request);
+      const match = findGardenForBoard(ctx, boardId);
+      if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
+      const result = importMermaid(match.store.database, boardId, body, actorFromRequest(request));
+      broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      return json(
+        {
+          diagram: result.diagram,
+          card: result.card,
+          summary: result.summary,
+          change_rev: result.change.rev,
+        },
+        201,
+      );
+    }
+
     const boardDiagramsMatch = /^\/api\/boards\/([^/]+)\/diagrams$/.exec(pathname);
     if (boardDiagramsMatch) {
       if (method !== "POST") {
@@ -89,6 +113,28 @@ export async function handleDiagramRoute(
         { diagram: result.diagram, card: result.card, change_rev: result.change.rev },
         201,
       );
+    }
+
+    const applyMatch = /^\/api\/diagrams\/([^/]+)\/mermaid$/.exec(pathname);
+    if (applyMatch) {
+      if (method !== "POST") {
+        return jsonError(405, "method_not_allowed", "Only POST is supported.");
+      }
+      const diagramRef = decodePart(applyMatch[1] as string);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const body = await readJsonObject(request);
+      const result = applyMermaid(store.database, diagramRef, body, actorFromRequest(request));
+      if (result.event && result.change) {
+        broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
+      }
+      return json({
+        diagram: result.diagram,
+        changed: result.changed,
+        diff: result.diff,
+        rev: result.diagram.rev,
+        change_rev: result.change?.rev ?? null,
+        summary: result.summary,
+      });
     }
 
     const diagramMatch = /^\/api\/diagrams\/([^/]+)$/.exec(pathname);
