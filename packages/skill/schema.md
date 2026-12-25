@@ -1,0 +1,66 @@
+# Schema and quick reference
+
+## Resolving the Garden
+
+- By default every tool uses the Garden for the current project folder (walks up from cwd to `.atrium/atrium.sqlite`).
+- Pass `garden_id` only to target another registered Garden explicitly.
+- `list_gardens` needs no Garden or `garden_id`.
+- Reads never create a Garden, never modify data and never edit `AGENTS.md`.
+- Unknown or missing items return structured errors: `{ "error": { "code", "message" } }` with codes `invalid`, `not_found`, `forbidden` or `stale_rev`.
+
+## Tool groups
+
+### Understand (read-only, `readOnlyHint: true`)
+
+| Tool | Input | Returns |
+|---|---|---|
+| `list_gardens` | none | Registered Gardens: id, name, path, db_path, created_at, last_opened_at |
+| `list_boards` | `garden_id?` | Garden info and Boards by Space with type, status, temporary, order, rev, card_count, updated_at |
+| `get_board_outline` | `board_id`, `garden_id?` | Board summary, Frames with member ids, Cards with id/kind/title/snippet/status/tags/position/parent_id/rev/edge counts, Board edge count, diagram summaries and counts |
+| `get_context` | `board_id?`, `garden_id?` | Active Board, selected Cards, selected diagram id and node ids, camera, recent changes, source (`ui` or `fallback`) |
+| `search` | `query`, `garden_id?`, `board_id?`, `kinds?`, `tags?`, `limit?` | Compact matches with ids, kinds, status, tags and snippets |
+| `get_node` | `id`, `garden_id?` | Full Card: kind, body, geometry, style, status, tags, source link, rev, updated_at/updated_by, edges, backlinks, neighbours, media metadata, diagram graph |
+| `get_subgraph` | `id`, `depth?` (1–2, default 1), `garden_id?` | Connected Cards (compact), induced edges, diagram graphs for diagram Cards found, counts |
+| `get_diagram` | `diagram_id` | Graph JSON, Mermaid source, theme and rev |
+| `get_media` | `asset_id`, `garden_id?` | Asset metadata and image content for images and GIFs |
+| `changes_since` | `rev`, `board_id?`, `garden_id?` | Changes after `rev`: actor, actor_kind, op, board_id, node_id, invertible patch, created_at, reverted_by_rev |
+| `search_icons`, `search_gifs` | query | Icon suggestions / online GIF results |
+| `validate_board` | `board_id` | Deterministic problems |
+| `render_png` | target | PNG preview |
+| `read_skill` | `topic?` | Topic index or one topic's Markdown |
+
+### Create and edit
+
+`create_board`, `update_board`, `create_nodes`, `update_nodes`, `delete_nodes`, `create_edges`, `delete_edges`, `patch_board`, `revert_change`, `cache_gif`, `create_garden`.
+
+- Writes return `{ ok, ids, rev, summary }` (and `change_rev` where applicable).
+- Updates need `expected_rev`. Batch writes run in one transaction with one change row and one undo step.
+- Destructive tools accept `dry_run` and require a confirmation token for the real call.
+
+### Diagram
+
+`create_diagram`, `add_diagram_nodes`, `update_diagram_nodes`, `connect_diagram_nodes`, `delete_diagram_elements`, `apply_mermaid`, `import_mermaid`, `layout_diagram`, `set_diagram_theme`.
+
+- Native types: flowchart, architecture, freeform. Import/render-only: sequence, er, bpmn, class.
+- Graph shape: nodes `{ id, kind, label, icon?, shape?, x, y, w, h, parentId?, gifAssetId?, style? }`; edges `{ id, from, to, label?, style?, arrow?, routing?, gifAssetId? }`.
+
+## Card body shapes
+
+- Text Cards (sticky, note, question, decision, source, link, heading, code, table): `{ text }`.
+- Chart Card: `{ chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }` — exactly two non-empty columns, at least one row, finite numeric values; pie values zero or greater with a positive total.
+- Media Cards (image, gif, voice, video, file/pdf): `{ text (caption), asset_id, filename? }`.
+- Frame Card: `{ text }`; member Cards point at it with `parent_id`.
+- Portal Card: `{ text, target_board_id }`.
+- Diagram Card: graph row in `diagrams` (`diagram_type`, `source_lang`, `source_text`, `graph_json`, `theme_json`, `rev`) keyed by the Card id.
+
+## MCP resources
+
+The bundled skill is also exposed as MCP resources:
+
+- `atrium://skill/SKILL.md` (overview)
+- `atrium://skill/board-rules.md`
+- `atrium://skill/templates.md`
+- `atrium://skill/recipes.md`
+- `atrium://skill/schema.md`
+
+`read_skill` returns the same content as these resources and the files in `packages/skill`.

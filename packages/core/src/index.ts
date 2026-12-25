@@ -9,6 +9,7 @@ export * from "./gifPack";
 export * from "./gifs";
 export * from "./history";
 export * from "./migrations";
+export * from "./outline";
 export * from "./paths";
 export * from "./registry";
 export * from "./search";

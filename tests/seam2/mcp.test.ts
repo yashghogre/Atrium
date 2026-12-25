@@ -82,7 +82,7 @@ function expectMapAndInbox(
   }
 }
 
-test("atrium mcp exposes board, card, media, edge, gif and search tools with read/write annotations", async () => {
+test("atrium mcp exposes board, card, media, edge, gif, search and understanding tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
   const tools = await session.client.listTools();
@@ -101,6 +101,11 @@ test("atrium mcp exposes board, card, media, edge, gif and search tools with rea
     "search",
     "changes_since",
     "revert_change",
+    "list_gardens",
+    "get_board_outline",
+    "get_context",
+    "get_subgraph",
+    "read_skill",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -172,6 +177,22 @@ test("atrium mcp exposes board, card, media, edge, gif and search tools with rea
   expect(byName.get("changes_since")?.annotations?.readOnlyHint).toBe(true);
   expect(byName.get("revert_change")?.annotations?.readOnlyHint).toBe(false);
   expect(byName.get("revert_change")?.annotations?.destructiveHint).toBe(true);
+
+  for (const readName of [
+    "list_gardens",
+    "get_board_outline",
+    "get_context",
+    "get_subgraph",
+    "read_skill",
+  ]) {
+    const tool = byName.get(readName);
+    expect(tool?.annotations?.readOnlyHint, `${readName} readOnlyHint`).toBe(true);
+  }
+  expect(byName.get("list_gardens")?.inputSchema.required ?? []).toEqual([]);
+  expect(byName.get("get_board_outline")?.inputSchema.required ?? []).toContain("board_id");
+  expect(byName.get("get_subgraph")?.inputSchema.required ?? []).toContain("id");
+  expect(byName.get("get_context")?.inputSchema.required ?? []).not.toContain("board_id");
+  expect(byName.get("read_skill")?.inputSchema.required ?? []).not.toContain("topic");
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {

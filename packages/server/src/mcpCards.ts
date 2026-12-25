@@ -41,7 +41,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Get card",
       description:
-        'Read one Card by id: kind, body, position, size, rotation, style, status, tags, source link (paths and verified commit), Frame parent, Portal target, revision, outgoing edges, incoming backlinks and neighbouring Cards. Text Cards return `body.text`; Chart Cards return inline `body = { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }`; Media Cards (image, gif, voice, video, file/pdf) also include a `media` field with their Asset metadata (mime, size, dimensions, duration_ms, filename). Uses the Garden for the current project folder unless garden_id is given.',
+        'Read one Card by id: kind, full body, position, size, rotation, style, status, tags, source link (paths and verified commit), Frame parent, Portal target, revision, timestamps, outgoing edges, incoming backlinks and neighbouring Cards. Text Cards return `body.text`; Chart Cards return inline `body = { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }`; Media Cards (image, gif, voice, video, file/pdf) also include a `media` field with their Asset metadata (mime, size, dimensions, duration_ms, filename); diagram Cards include their `diagram` graph, source and theme. Uses the Garden for the current project folder unless garden_id is given; Cards in another Garden are never returned unless garden_id names that Garden.',
       inputSchema: {
         garden_id: z
           .string()
@@ -53,27 +53,33 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     },
     async ({ garden_id, id }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           card: CardDto;
           edges: unknown[];
           backlinks: unknown[];
           neighbours: unknown[];
-        }>(runtime, "GET", `/api/cards/${encodeURIComponent(id)}`);
+          diagram: unknown;
+        }>(
+          runtime,
+          "GET",
+          `/api/gardens/${encodeURIComponent(garden.id)}/cards/${encodeURIComponent(id)}`,
+        );
         const card = payload.card;
         const graph = {
           ...card,
           edges: payload.edges,
           backlinks: payload.backlinks,
           neighbours: payload.neighbours,
+          diagram: payload.diagram ?? null,
         };
         if (isMediaCardKind(card.kind) && card.body.asset_id) {
           try {
             const meta = await deps.request<{ asset: AssetMetaDto }>(
               runtime,
               "GET",
-              `/api/assets/${card.body.asset_id}/meta`,
+              `/api/gardens/${encodeURIComponent(garden.id)}/assets/${card.body.asset_id}/meta`,
             );
             return { ...graph, media: meta.asset };
           } catch {

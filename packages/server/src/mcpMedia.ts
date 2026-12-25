@@ -17,11 +17,18 @@ function mediaClass(meta: AssetMetaDto): "gif" | "image" | "audio" | "video" | "
 type MediaContentBlock =
   { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-async function fetchAssetBytes(runtime: DaemonRuntime, assetId: string): Promise<Uint8Array> {
-  const response = await fetch(`http://127.0.0.1:${runtime.port}/api/assets/${assetId}`, {
-    headers: { authorization: `Bearer ${runtime.token}` },
-    signal: AbortSignal.timeout(10_000),
-  });
+async function fetchAssetBytes(
+  runtime: DaemonRuntime,
+  gardenId: string,
+  assetId: string,
+): Promise<Uint8Array> {
+  const response = await fetch(
+    `http://127.0.0.1:${runtime.port}/api/gardens/${encodeURIComponent(gardenId)}/assets/${assetId}`,
+    {
+      headers: { authorization: `Bearer ${runtime.token}` },
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       error?: { code?: string; message?: string };
@@ -61,7 +68,7 @@ export function registerMediaTools(server: McpServer, deps: CardToolDeps): void 
     },
     async ({ garden_id, asset_id }) => {
       try {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         if (!isAssetId(asset_id)) {
           throw new ToolError(
             "invalid",
@@ -72,13 +79,13 @@ export function registerMediaTools(server: McpServer, deps: CardToolDeps): void 
         const payload = await deps.request<{ asset: AssetMetaDto }>(
           runtime,
           "GET",
-          `/api/assets/${asset_id}/meta`,
+          `/api/gardens/${encodeURIComponent(garden.id)}/assets/${asset_id}/meta`,
         );
         const meta = payload.asset;
         const summary = { ...meta, media_class: mediaClass(meta) };
         const content: MediaContentBlock[] = [{ type: "text", text: JSON.stringify(summary) }];
         if (meta.mime.startsWith("image/")) {
-          const bytes = await fetchAssetBytes(runtime, asset_id);
+          const bytes = await fetchAssetBytes(runtime, garden.id, asset_id);
           content.push({
             type: "image",
             data: Buffer.from(bytes).toString("base64"),

@@ -16,6 +16,7 @@ import {
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import type { StoredUiContext } from "./context";
 import { actorFromRequest, broadcastChange, broadcastPresence, originFromRequest } from "./events";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
@@ -25,6 +26,7 @@ import { handleGifRoute } from "./httpGifs";
 import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
 import { handleTemplateRoute } from "./httpTemplates";
+import { handleUnderstandRoute } from "./httpUnderstand";
 import type { PresenceRegistry } from "./presence";
 
 export interface WsPresence {
@@ -48,6 +50,8 @@ export interface DaemonContext {
   stores: Map<string, GardenStore>;
   wsClients: Set<ServerWebSocket<WsData>>;
   presence: PresenceRegistry;
+  /** Daemon-memory live UI context per Garden id; never persisted. */
+  contexts: Map<string, StoredUiContext>;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -300,6 +304,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (gifResponse) return gifResponse;
   const templateResponse = await handleTemplateRoute(ctx, request, url);
   if (templateResponse) return templateResponse;
+  const understandResponse = await handleUnderstandRoute(ctx, request, url);
+  if (understandResponse) return understandResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 
