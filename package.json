@@ -10,6 +10,7 @@
     "apps/web"
   ],
   "scripts": {
+    "check:version": "bun run scripts/check-version.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "biome lint .",
     "format:check": "biome format .",

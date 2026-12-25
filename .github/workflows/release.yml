@@ -1,0 +1,308 @@
+name: Release
+
+# Tag-driven release: push a protected vX.Y.Z tag that points to a green commit
+# on main (or run this workflow manually for an existing tag).
+#
+# One-time repository setup (protected v* tags, required CI checks, the
+# protected `release` environment with required reviewers, and npm trusted
+# publishers) is documented in docs/release.md. Do not add npm tokens here:
+# npm publishing authenticates with short-lived OIDC credentials.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (vX.Y.Z); must already exist on main with green CI"
+        required: true
+        type: string
+
+# Only one release may run at a time; never cancel a release already in flight.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: 1.4.2
+  RELEASE_BRANCH: main
+
+jobs:
+  gate:
+    name: Gate release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Validate tag, shared version, and main ancestry
+        id: meta
+        env:
+          TAG_INPUT: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="$TAG_INPUT"
+          if [ -z "$TAG" ]; then
+            echo "::error::No tag given. Push a vX.Y.Z tag or pass the tag input."
+            exit 1
+          fi
+          # Fails on malformed tags (not vX.Y.Z) and on tag/package version mismatch.
+          bun run scripts/check-version.ts --tag "$TAG"
+          git fetch --force --tags origin
+          TAG_SHA="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+            echo "::error::Checked out commit $HEAD_SHA does not match tag $TAG ($TAG_SHA)."
+            exit 1
+          fi
+          git fetch --force origin "$RELEASE_BRANCH"
+          if ! git merge-base --is-ancestor "$TAG_SHA" "origin/$RELEASE_BRANCH"; then
+            echo "::error::Tag $TAG points to $TAG_SHA, which is not on $RELEASE_BRANCH."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+          echo "Tag $TAG -> $TAG_SHA is on $RELEASE_BRANCH and matches package.json."
+      - name: Verify CI is green on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          RUNS="$(gh run list --workflow ci.yml --commit "$SHA" --event push --branch "$RELEASE_BRANCH" --limit 20 --json headSha,status,conclusion,event,headBranch,url)"
+          echo "$RUNS" | jq -r '.[] | "\(.headSha[0:7]) \(.event) \(.headBranch) \(.status)/\(.conclusion) \(.url)"'
+          OK="$(echo "$RUNS" | jq --arg sha "$SHA" '[.[] | select(.headSha == $sha and .status == "completed" and .conclusion == "success")] | length')"
+          if [ "$OK" -eq 0 ]; then
+            echo "::error::No successful CI run (ci.yml, push to $RELEASE_BRANCH) exists for $SHA. Wait for CI to pass on $RELEASE_BRANCH before tagging."
+            exit 1
+          fi
+          echo "CI is green for $SHA."
+
+  build:
+    name: Build and smoke ${{ matrix.platform }}
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-15 # current arm64 macOS runner (macos-14 is retired)
+            ext: tar.gz
+          - platform: darwin-x64
+            os: macos-15-intel # current Intel macOS runner (macos-13 is retired)
+            ext: tar.gz
+          - platform: linux-x64
+            os: ubuntu-latest
+            ext: tar.gz
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - platform: windows-x64
+            os: windows-latest
+            ext: zip
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build web assets
+        run: bun run build:web
+      - name: Build platform archive
+        run: bun run scripts/build-release.ts --platform "${{ matrix.platform }}" --version "${{ needs.gate.outputs.tag }}"
+      - name: Smoke test staged artifact on native OS
+        run: bun run scripts/smoke-release.ts --platform "${{ matrix.platform }}" --version "${{ needs.gate.outputs.tag }}" --stage "dist/release/atrium-${{ needs.gate.outputs.tag }}-${{ matrix.platform }}"
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/release/atrium-${{ needs.gate.outputs.tag }}-${{ matrix.platform }}.${{ matrix.ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft, verify, and publish release
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.gate.outputs.tag }}
+    permissions:
+      contents: write # create and edit the GitHub Release
+      actions: read # download build artifacts from this run
+      id-token: write # Sigstore attestations and npm trusted publishing (OIDC)
+      attestations: write # store build provenance attestations
+      artifact-metadata: write # artifact attestation storage records
+    steps:
+      - name: Checkout tagged commit with tags
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Set up Node LTS for npm trusted publishing
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - name: Ensure npm CLI supports trusted publishing
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          NPM_OK='const { execFileSync } = require("node:child_process"); const [major, minor, patch] = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim().split(".").map(Number); const ok = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1))); process.exit(ok ? 0 : 1);'
+          if ! node -e "$NPM_OK"; then
+            echo "npm is older than 11.5.1; installing the latest npm for OIDC trusted publishing"
+            npm install -g npm@latest
+            npm --version
+          fi
+      - name: Download platform archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist/release
+          merge-multiple: true
+      - name: Assemble release assets (checksums, provenance manifest, notes)
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cp install.sh dist/release/install.sh
+          ls -l dist/release
+          bun run scripts/release-metadata.ts \
+            --dir dist/release \
+            --tag "$TAG" \
+            --commit "$SHA" \
+            --repo "$REPO" \
+            --run-id "$RUN_ID" \
+            --run-url "${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
+          bun run scripts/release-notes.ts --tag "$TAG" --repo "$REPO" --out dist/release/RELEASE_NOTES.md
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/release/atrium-*.tar.gz
+            dist/release/atrium-*.zip
+            dist/release/install.sh
+            dist/release/SHA256SUMS
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if EXISTING="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "$EXISTING" = "true" ]; then
+              echo "Replacing existing draft release for $TAG."
+              gh release delete "$TAG" --yes
+            else
+              echo "::error::Release $TAG is already published; refusing to recreate it."
+              exit 1
+            fi
+          fi
+          gh release create "$TAG" \
+            --draft \
+            --verify-tag \
+            --title "Atrium $TAG" \
+            --notes-file dist/release/RELEASE_NOTES.md \
+            dist/release/atrium-*.tar.gz \
+            dist/release/atrium-*.zip \
+            dist/release/SHA256SUMS \
+            dist/release/provenance.json \
+            dist/release/install.sh
+      - name: Test curl installer against draft release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ASSETS_DIR="$RUNNER_TEMP/draft-assets"
+          rm -rf "$ASSETS_DIR"
+          mkdir -p "$ASSETS_DIR"
+          gh release download "$TAG" --dir "$ASSETS_DIR"
+          ls -l "$ASSETS_DIR"
+          bash scripts/test-installer.sh --assets "$ASSETS_DIR" --version "$TAG"
+      - name: Stage npm packages
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bun run scripts/prepare-npm-packages.ts \
+            --release-dir dist/release \
+            --version "$TAG" \
+            --out-dir dist/npm \
+            --repository "$REPO"
+      - name: Validate staged npm packages
+        run: |
+          set -euo pipefail
+          for dir in dist/npm/*/; do
+            (cd "$dir" && npm pack --dry-run --json >/dev/null)
+            echo "Valid npm package directory: $dir"
+          done
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest
+      - name: Publish npm packages (platform packages first, launcher last)
+        run: |
+          set -euo pipefail
+          # npm trusted publishing authenticates via GitHub OIDC (id-token: write)
+          # and generates provenance automatically; there is no NPM_TOKEN secret.
+          # Platform packages must all exist before the launcher that depends on them.
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64 windows-x64; do
+            echo "Publishing @atrium/cli-${platform}"
+            npm publish "dist/npm/atrium-cli-${platform}" --access public --provenance
+          done
+          echo "Publishing @atrium/cli"
+          npm publish "dist/npm/atrium-cli" --access public --provenance
