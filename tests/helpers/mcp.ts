@@ -58,6 +58,25 @@ export interface WriteBoardResult {
   summary: string;
 }
 
+export interface SearchResultView {
+  kind: "board" | "card";
+  id: string;
+  board_id: string;
+  board_title: string;
+  board_space: string;
+  card_kind: string | null;
+  status: string | null;
+  tags: string[];
+  snippet: string;
+}
+
+export interface SearchResponseView {
+  garden_id: string;
+  query: string;
+  counts: { boards: number; cards: number; total: number };
+  results: SearchResultView[];
+}
+
 export interface ToolCallOutcome<T = unknown> {
   isError: boolean;
   result?: T;
@@ -143,4 +162,18 @@ export function callDeleteEdges(
   args: { ids: string[]; garden_id?: string },
 ): Promise<ToolCallOutcome<{ ok: boolean; ids: string[] }>> {
   return callTool<{ ok: boolean; ids: string[] }>(session, "delete_edges", args);
+}
+
+export function callSearch(
+  session: McpSession,
+  args: {
+    query: string;
+    garden_id?: string;
+    board_id?: string;
+    kinds?: string[];
+    tags?: string[];
+    limit?: number;
+  },
+): Promise<ToolCallOutcome<SearchResponseView>> {
+  return callTool<SearchResponseView>(session, "search", args);
 }

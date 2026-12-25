@@ -97,6 +97,102 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: "search_fts",
+    sql: `
+      CREATE VIRTUAL TABLE search_fts USING fts5(
+        entity_kind UNINDEXED,
+        entity_id UNINDEXED,
+        board_id UNINDEXED,
+        card_kind UNINDEXED,
+        tags_json UNINDEXED,
+        title,
+        body,
+        status,
+        tags,
+        tokenize = 'unicode61'
+      );
+
+      CREATE TRIGGER search_boards_insert AFTER INSERT ON boards BEGIN
+        INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+        VALUES ('board', NEW.id, NEW.id, '', '[]', NEW.title, '', '', '');
+      END;
+
+      CREATE TRIGGER search_boards_title_update AFTER UPDATE OF title ON boards BEGIN
+        DELETE FROM search_fts WHERE entity_kind = 'board' AND entity_id = OLD.id;
+        INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+        VALUES ('board', NEW.id, NEW.id, '', '[]', NEW.title, '', '', '');
+      END;
+
+      CREATE TRIGGER search_boards_delete AFTER DELETE ON boards BEGIN
+        DELETE FROM search_fts WHERE entity_id = OLD.id OR board_id = OLD.id;
+      END;
+
+      CREATE TRIGGER search_nodes_insert AFTER INSERT ON nodes BEGIN
+        INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+        VALUES (
+          'card',
+          NEW.id,
+          NEW.board_id,
+          NEW.kind,
+          NEW.tags_json,
+          '',
+          trim(
+            COALESCE(json_extract(NEW.body_json, '$.text'), '') || ' ' ||
+            COALESCE(json_extract(NEW.body_json, '$.filename'), '')
+          ),
+          COALESCE(NEW.status, ''),
+          (SELECT COALESCE(group_concat(value, ' '), '') FROM json_each(NEW.tags_json))
+        );
+      END;
+
+      CREATE TRIGGER search_nodes_update AFTER UPDATE ON nodes BEGIN
+        DELETE FROM search_fts WHERE entity_kind = 'card' AND entity_id = OLD.id;
+        INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+        VALUES (
+          'card',
+          NEW.id,
+          NEW.board_id,
+          NEW.kind,
+          NEW.tags_json,
+          '',
+          trim(
+            COALESCE(json_extract(NEW.body_json, '$.text'), '') || ' ' ||
+            COALESCE(json_extract(NEW.body_json, '$.filename'), '')
+          ),
+          COALESCE(NEW.status, ''),
+          (SELECT COALESCE(group_concat(value, ' '), '') FROM json_each(NEW.tags_json))
+        );
+      END;
+
+      CREATE TRIGGER search_nodes_delete AFTER DELETE ON nodes BEGIN
+        DELETE FROM search_fts WHERE entity_kind = 'card' AND entity_id = OLD.id;
+      END;
+
+      INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+      SELECT 'board', id, id, '', '[]', title, '', '', '' FROM boards;
+
+      INSERT INTO search_fts (entity_kind, entity_id, board_id, card_kind, tags_json, title, body, status, tags)
+      SELECT
+        'card',
+        id,
+        board_id,
+        kind,
+        tags_json,
+        '',
+        trim(
+          COALESCE(CASE WHEN json_valid(body_json) THEN json_extract(body_json, '$.text') END, '') || ' ' ||
+          COALESCE(CASE WHEN json_valid(body_json) THEN json_extract(body_json, '$.filename') END, '')
+        ),
+        COALESCE(status, ''),
+        (
+          SELECT COALESCE(group_concat(value, ' '), '')
+          FROM json_each(CASE WHEN json_valid(tags_json) THEN tags_json ELSE '[]' END)
+        )
+      FROM nodes;
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

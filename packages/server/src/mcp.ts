@@ -11,6 +11,7 @@ import { z } from "zod";
 import { registerCardTools } from "./mcpCards";
 import { registerEdgeTools } from "./mcpEdges";
 import { registerMediaTools } from "./mcpMedia";
+import { registerSearchTools } from "./mcpSearch";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
@@ -357,6 +358,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   registerCardTools(server, cardToolDeps);
   registerMediaTools(server, cardToolDeps);
   registerEdgeTools(server, cardToolDeps);
+  registerSearchTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

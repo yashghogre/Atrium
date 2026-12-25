@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Board } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { Inspector } from "./Inspector";
+import { SearchPalette } from "./SearchPalette";
 import { useAtrium } from "./store";
 
 const SPACES = [
@@ -272,9 +273,11 @@ function ActionAlert() {
 function Stage({
   sidebarHidden,
   onToggleSidebar,
+  onOpenSearch,
 }: {
   sidebarHidden: boolean;
   onToggleSidebar: () => void;
+  onOpenSearch: () => void;
 }) {
   const ready = useAtrium((state) => state.ready);
   const loading = useAtrium((state) => state.loading);
@@ -344,7 +347,18 @@ function Stage({
               <h1 className="crumbTitle">{activeBoard.title}</h1>
             </div>
           </div>
-          <span className="chip">{activeBoard.type}</span>
+          <div className="topbarRight">
+            <button
+              type="button"
+              className="searchTrigger"
+              aria-label="Search this Garden"
+              title="Search this Garden (⌘K)"
+              onClick={onOpenSearch}
+            >
+              <span aria-hidden="true">⌕</span> Search <kbd>⌘K</kbd>
+            </button>
+            <span className="chip">{activeBoard.type}</span>
+          </div>
         </header>
         <BoardActions board={activeBoard} />
         <BoardCanvas />
@@ -358,6 +372,7 @@ export function App() {
   const init = useAtrium((state) => state.init);
   const token = useAtrium((state) => state.token);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     void init();
@@ -392,7 +407,9 @@ export function App() {
       <Stage
         sidebarHidden={sidebarHidden}
         onToggleSidebar={() => setSidebarHidden((hidden) => !hidden)}
+        onOpenSearch={() => setSearchOpen(true)}
       />
+      <SearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
   );
 }
