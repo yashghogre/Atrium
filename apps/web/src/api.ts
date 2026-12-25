@@ -38,6 +38,55 @@ export interface ChartData {
   rows: ChartRow[];
 }
 
+export type DiagramType = "flowchart" | "architecture" | "freeform";
+export type NodeShape = "box" | "diamond" | "pill";
+export type DiagramEdgeLine = "solid" | "dashed";
+export type DiagramEdgeArrow = "forward" | "back" | "both" | "none";
+export type DiagramEdgeRouting = "elbow" | "straight" | "arc";
+
+export interface DiagramNode {
+  id: string;
+  kind: "shape";
+  shape: NodeShape;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  style?: Record<string, unknown>;
+}
+
+export interface DiagramEdge {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  style: DiagramEdgeLine;
+  arrow: DiagramEdgeArrow;
+  routing: DiagramEdgeRouting;
+}
+
+export interface DiagramGraph {
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+}
+
+export interface DiagramDto {
+  id: string;
+  card_id: string;
+  board_id: string;
+  diagram_type: DiagramType;
+  title: string;
+  rev: number;
+  graph: DiagramGraph;
+  mermaid: string;
+  source_text: string;
+  source_lang: string;
+  source_hash: string;
+  theme: Record<string, unknown>;
+  layout: { mode: string };
+}
+
 export type CardKind =
   | "sticky"
   | "note"
@@ -51,6 +100,7 @@ export type CardKind =
   | "frame"
   | "portal"
   | "chart"
+  | "diagram"
   | MediaCardKind;
 
 export type CardStatus = "todo" | "in progress" | "blocked" | "done";
@@ -63,6 +113,7 @@ export interface CardBody {
   chartType?: ChartType;
   columns?: [string, string];
   rows?: ChartRow[];
+  diagram_type?: DiagramType;
 }
 
 export interface CardBodyPatch {

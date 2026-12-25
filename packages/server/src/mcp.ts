@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { registerCardTools } from "./mcpCards";
+import { registerDiagramTools } from "./mcpDiagrams";
 import { registerEdgeTools } from "./mcpEdges";
 import { registerGifTools } from "./mcpGifs";
 import { registerHistoryTools } from "./mcpHistory";
@@ -460,6 +461,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   registerSearchTools(server, cardToolDeps);
   registerHistoryTools(server, cardToolDeps);
   registerUnderstandingTools(server, cardToolDeps);
+  registerDiagramTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

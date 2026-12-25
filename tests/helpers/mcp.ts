@@ -258,6 +258,18 @@ export interface OutlineCardView {
   diagram_id: string | null;
 }
 
+export interface DiagramNodeView {
+  id: string;
+  kind: string;
+  shape: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  style?: Record<string, unknown>;
+}
+
 export interface OutlineFrameView {
   id: string;
   title: string;
@@ -397,4 +409,164 @@ export function callReadSkill(
   args: { topic?: string } = {},
 ): Promise<ToolCallOutcome<SkillIndexView | SkillTopicView>> {
   return callTool<SkillIndexView | SkillTopicView>(session, "read_skill", args);
+}
+
+export interface DiagramEdgeView {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  style: string;
+  arrow: string;
+  routing: string;
+}
+
+export interface DiagramView {
+  id: string;
+  card_id: string;
+  board_id: string;
+  diagram_type: string;
+  title: string;
+  rev: number;
+  graph: { nodes: DiagramNodeView[]; edges: DiagramEdgeView[] };
+  mermaid: string;
+  source_text: string;
+  source_hash: string;
+  source_lang: string;
+  theme: Record<string, unknown>;
+  layout: { mode: string };
+}
+
+export interface CreateDiagramResult {
+  ok: boolean;
+  id: string;
+  diagram_id: string;
+  card_id: string;
+  ids: string[];
+  rev: number;
+  change_rev: number;
+  summary: string;
+  diagram: DiagramView;
+}
+
+export interface AddDiagramNodesResult {
+  ok: boolean;
+  ids: string[];
+  nodes: DiagramNodeView[];
+  rev: number;
+  change_rev: number;
+  summary: string;
+}
+
+export interface ConnectDiagramNodesResult {
+  ok: boolean;
+  ids: string[];
+  edges: DiagramEdgeView[];
+  rev: number;
+  change_rev: number;
+  summary: string;
+}
+
+export interface DeleteDiagramElementsResult {
+  ok: boolean;
+  dry_run: boolean;
+  ids?: string[];
+  would_delete?: { nodes: string[]; edges: string[] };
+  deleted?: { nodes: string[]; edges: string[] };
+  rev?: number;
+  change_rev?: number | null;
+  summary: string;
+}
+
+export interface LayoutDiagramResult {
+  ok: boolean;
+  ids: string[];
+  positions: Array<{ id: string; x: number; y: number }>;
+  rev: number;
+  change_rev: number;
+  summary: string;
+}
+
+export function callCreateDiagram(
+  session: McpSession,
+  args: {
+    board_id: string;
+    diagram_type: string;
+    title?: string;
+    x?: number;
+    y?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<CreateDiagramResult>> {
+  return callTool<CreateDiagramResult>(session, "create_diagram", args);
+}
+
+export function callAddDiagramNodes(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    nodes: Array<Record<string, unknown>>;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<AddDiagramNodesResult>> {
+  return callTool<AddDiagramNodesResult>(session, "add_diagram_nodes", args);
+}
+
+export function callUpdateDiagramNodes(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    nodes: Array<Record<string, unknown>>;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<AddDiagramNodesResult>> {
+  return callTool<AddDiagramNodesResult>(session, "update_diagram_nodes", args);
+}
+
+export function callConnectDiagramNodes(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    edges: Array<Record<string, unknown>>;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<ConnectDiagramNodesResult>> {
+  return callTool<ConnectDiagramNodesResult>(session, "connect_diagram_nodes", args);
+}
+
+export function callDeleteDiagramElements(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    ids: string[];
+    dry_run?: boolean;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<DeleteDiagramElementsResult>> {
+  return callTool<DeleteDiagramElementsResult>(session, "delete_diagram_elements", args);
+}
+
+export function callLayoutDiagram(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    algorithm?: string;
+    direction?: string;
+    scope?: unknown;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<LayoutDiagramResult>> {
+  return callTool<LayoutDiagramResult>(session, "layout_diagram", args);
+}
+
+export function callGetDiagram(
+  session: McpSession,
+  args: { diagram_id: string; garden_id?: string },
+): Promise<ToolCallOutcome<DiagramView>> {
+  return callTool<DiagramView>(session, "get_diagram", args);
 }

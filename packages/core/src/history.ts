@@ -22,7 +22,7 @@ export function updatedByFor(actor: Actor): string {
   return actor.kind === "person" ? "you" : actor.label;
 }
 
-export type EntityType = "board" | "card" | "edge";
+export type EntityType = "board" | "card" | "edge" | "diagram";
 export type RowSnapshot = Record<string, string | number | null>;
 
 export interface EntitySnapshot {
@@ -94,7 +94,12 @@ export interface RevertResult {
   event: ChangeEventData;
 }
 
-const TABLE: Record<EntityType, string> = { board: "boards", card: "nodes", edge: "edges" };
+const TABLE: Record<EntityType, string> = {
+  board: "boards",
+  card: "nodes",
+  edge: "edges",
+  diagram: "diagrams",
+};
 
 const ALLOWED_COLUMNS: Record<EntityType, readonly string[]> = {
   board: [
@@ -131,6 +136,17 @@ const ALLOWED_COLUMNS: Record<EntityType, readonly string[]> = {
     "updated_at",
   ],
   edge: ["id", "board_id", "from_id", "to_id", "label", "style_json", "meta_json", "rev"],
+  diagram: [
+    "id",
+    "node_id",
+    "diagram_type",
+    "source_lang",
+    "source_text",
+    "source_hash",
+    "graph_json",
+    "theme_json",
+    "rev",
+  ],
 };
 
 /** Columns set by the inverse itself rather than restored verbatim. */
@@ -142,6 +158,8 @@ const CARD_SNAPSHOT_SQL = `SELECT id, board_id, kind, x, y, w, h, rot, z, parent
   rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at FROM nodes WHERE id = ?`;
 const EDGE_SNAPSHOT_SQL =
   "SELECT id, board_id, from_id, to_id, label, style_json, meta_json, rev FROM edges WHERE id = ?";
+const DIAGRAM_SNAPSHOT_SQL = `SELECT id, node_id, diagram_type, source_lang, source_text, source_hash,
+  graph_json, theme_json, rev FROM diagrams WHERE id = ?`;
 
 const CHANGE_COLUMNS =
   "rev, actor, actor_kind, op, board_id, node_id, patch_json, created_at, reverted_by_rev";
@@ -185,9 +203,15 @@ export function snapshotEdge(db: Database, id: string): RowSnapshot | null {
   return row ? { ...row } : null;
 }
 
+export function snapshotDiagram(db: Database, id: string): RowSnapshot | null {
+  const row = db.query<RowSnapshot, [string]>(DIAGRAM_SNAPSHOT_SQL).get(id);
+  return row ? { ...row } : null;
+}
+
 export function snapshotEntity(db: Database, type: EntityType, id: string): RowSnapshot | null {
   if (type === "board") return snapshotBoard(db, id);
   if (type === "card") return snapshotCard(db, id);
+  if (type === "diagram") return snapshotDiagram(db, id);
   return snapshotEdge(db, id);
 }
 
@@ -312,7 +336,10 @@ export function eventForChange(change: ChangeRecord): ChangeEventData {
   for (const item of change.patch.items) {
     if (item.type === "board") boards.add(item.id);
     else if (item.type === "card") cards.add(item.id);
-    else edges.add(item.id);
+    else if (item.type === "diagram") {
+      const cardId = item.after?.node_id ?? item.before?.node_id;
+      if (typeof cardId === "string") cards.add(cardId);
+    } else edges.add(item.id);
   }
   for (const id of orderChangedBoardIds(change.patch.orders ?? [])) boards.add(id);
   return {
@@ -719,9 +746,12 @@ function applyInverse(
     else if (item.before !== null && item.after !== null) updates.push(item);
   }
 
-  // Deletions propagate from edges to cards to boards so foreign keys stay valid.
+  // Deletions propagate from edges to diagrams to cards to boards so foreign keys stay valid.
   for (const item of deletions.filter((entry) => entry.type === "edge")) {
     deleteRow(db, "edge", item.id);
+  }
+  for (const item of deletions.filter((entry) => entry.type === "diagram")) {
+    deleteRow(db, "diagram", item.id);
   }
   for (const item of deletions.filter((entry) => entry.type === "card")) {
     deleteRow(db, "card", item.id);
@@ -730,7 +760,7 @@ function applyInverse(
     deleteRow(db, "board", item.id);
   }
 
-  // Restorations insert boards, then cards (with parent links second), then edges.
+  // Restorations insert boards, then cards (with parent links second), then diagrams, then edges.
   for (const item of insertions.filter((entry) => entry.type === "board")) {
     insertSnapshotRow(db, "board", item.before as RowSnapshot, actor, now);
   }
@@ -744,12 +774,15 @@ function applyInverse(
       db.query("UPDATE nodes SET parent_id = ? WHERE id = ?").run(parentId, item.id);
     }
   }
+  for (const item of insertions.filter((entry) => entry.type === "diagram")) {
+    insertSnapshotRow(db, "diagram", item.before as RowSnapshot, actor, now);
+  }
   for (const item of insertions.filter((entry) => entry.type === "edge")) {
     insertSnapshotRow(db, "edge", item.before as RowSnapshot, actor, now);
   }
 
   // Modified rows go back to their before values for the fields the change touched.
-  const order: EntityType[] = ["board", "card", "edge"];
+  const order: EntityType[] = ["board", "card", "edge", "diagram"];
   for (const type of order) {
     for (const item of updates.filter((entry) => entry.type === type)) {
       const current = preRows.get(`${type}:${item.id}`);

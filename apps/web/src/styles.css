@@ -3010,3 +3010,190 @@ button {
       0 16px 40px rgba(0, 0, 0, 0.42);
   }
 }
+
+/* ---------- diagram cards ---------- */
+.card-diagram {
+  padding: 8px 10px 10px;
+  background: #12161d;
+  border-color: #2a3648;
+}
+
+.card-diagram .cardKicker {
+  opacity: 0.65;
+  margin-bottom: 3px;
+}
+
+.card-diagram .cardBody {
+  overflow: hidden;
+}
+
+.diagramEditor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diagramToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.diagramTool,
+.diagramDanger {
+  border: 1px solid #2e3a4f;
+  background: #18202c;
+  color: #cfd8e6;
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.diagramTool:hover {
+  border-color: #8ce99a;
+  color: #fff;
+}
+
+.diagramTool[aria-pressed="true"] {
+  border-color: #8ce99a;
+  background: #1d2a22;
+  color: #dff7e6;
+}
+
+.diagramDanger {
+  border-color: #6b2f38;
+  background: #2a1418;
+  color: #ffd9de;
+}
+
+.diagramDanger:hover {
+  border-color: #b8566a;
+}
+
+.diagramHint {
+  flex: none;
+  font-size: 10px;
+  color: #f0c56b;
+}
+
+.diagramError {
+  flex: none;
+  font-size: 10px;
+  color: #ffb3bd;
+}
+
+.diagramLoading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8a8a9c;
+  font-size: 11px;
+  text-align: center;
+  padding: 12px;
+}
+
+.diagramCanvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.diagramSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.diagramNode {
+  cursor: move;
+  outline: none;
+}
+
+.connecting .diagramNode {
+  cursor: crosshair;
+}
+
+.diagramNode:focus-visible .diagramNodeShape {
+  stroke: #8ce99a;
+  stroke-width: 2.5;
+}
+
+.diagramEdge {
+  cursor: pointer;
+  outline: none;
+}
+
+.diagramEdge:focus-visible .diagramEdgeLine {
+  stroke: #8ce99a;
+}
+
+.diagramResizeHandle {
+  cursor: nwse-resize;
+}
+
+.diagramLabelInput {
+  width: 100%;
+  height: 24px;
+  border: 1px solid #8ce99a;
+  border-radius: 5px;
+  background: #0e131a;
+  color: #fff;
+  font-size: 13px;
+  text-align: center;
+  padding: 0 4px;
+  outline: none;
+}
+
+.diagramEdgeEditor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid #2e3a4f;
+  background: rgba(16, 16, 22, 0.96);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.diagramField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9px;
+  color: #8a8a9c;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.card-diagram .diagramEditor .diagramEdgeEditor .diagramField input,
+.card-diagram .diagramEditor .diagramEdgeEditor .diagramField select {
+  border: 1px solid #2e3a4f;
+  border-radius: 6px;
+  background: #141a24;
+  color: #eef2f8;
+  font-size: 11px;
+  padding: 3px 5px;
+}
+
+.card-diagram .diagramEditor .diagramEdgeEditor .diagramField input {
+  width: 104px;
+}

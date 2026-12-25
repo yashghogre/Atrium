@@ -13,6 +13,7 @@ import {
   type CardPatch,
   type ChangeEvent,
   DEFAULT_CAMERA,
+  type DiagramDto,
   type Edge,
   type Garden,
   type GifCacheResponse,
@@ -60,6 +61,8 @@ interface AtriumState {
   edges: Edge[];
   camera: Camera;
   selectedCardId: string | null;
+  /** Bumped whenever the active Board's cards are reloaded so live Diagram Cards refetch. */
+  syncTick: number;
   cardError: string | null;
   settings: SettingsState;
   settingsLoaded: boolean;
@@ -93,6 +96,7 @@ interface AtriumState {
   clearActionError: () => void;
   selectCard: (cardId: string | null) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
+  createDiagramCard: (input: { title?: string; x: number; y: number }) => Promise<Card | null>;
   createMediaFromFile: (file: File, x: number, y: number) => Promise<Card | null>;
   saveVoiceCard: (blob: Blob, durationMs: number, x: number, y: number) => Promise<Card | null>;
   patchCardLocal: (
@@ -335,6 +339,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
           cards: detail.cards ?? [],
           edges: detail.edges ?? [],
           camera: detail.camera ?? DEFAULT_CAMERA,
+          syncTick: state.syncTick + 1,
           selectedCardId:
             state.selectedCardId &&
             (detail.cards ?? []).some((card) => card.id === state.selectedCardId)
@@ -368,6 +373,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
           activeBoard: detail.board,
           cards,
           edges: detail.edges ?? [],
+          syncTick: state.syncTick + 1,
           selectedCardId:
             state.selectedCardId && cards.some((card) => card.id === state.selectedCardId)
               ? state.selectedCardId
@@ -457,6 +463,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     edges: [],
     camera: DEFAULT_CAMERA,
     selectedCardId: null,
+    syncTick: 0,
     cardError: null,
     settings: DEFAULT_SETTINGS,
     settingsLoaded: false,
@@ -762,6 +769,36 @@ export const useAtrium = create<AtriumState>((set, get) => {
       }
     },
 
+    createDiagramCard: async ({ title, x, y }) => {
+      const { token, activeBoard } = get();
+      if (!token || !activeBoard) return null;
+      try {
+        const payload = await apiRequest<{ card: Card; diagram: DiagramDto }>(
+          token,
+          `/api/boards/${encodeURIComponent(activeBoard.id)}/diagrams`,
+          {
+            method: "POST",
+            body: {
+              diagram_type: "flowchart",
+              title: title ?? "New diagram",
+              x,
+              y,
+            },
+          },
+        );
+        set((state) => ({
+          cards: [...state.cards, payload.card],
+          selectedCardId: payload.card.id,
+          cardError: null,
+        }));
+        adjustCardCount(1);
+        return payload.card;
+      } catch (error) {
+        reportCardError(`Couldn't create the diagram: ${errorMessage(error)}`);
+        return null;
+      }
+    },
+
     createMediaFromFile: async (file, x, y) => {
       const { token, gardenId, activeBoard } = get();
       if (!token || !gardenId || !activeBoard) return null;
@@ -915,6 +952,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const affectsCards =
         event.op.startsWith("cards.") ||
         event.op.startsWith("edges.") ||
+        event.op.startsWith("diagrams.") ||
         event.op === "revert" ||
         event.op === "undo";
       scheduleRemoteRefresh(affectsCards);

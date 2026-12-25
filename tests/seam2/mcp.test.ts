@@ -82,7 +82,7 @@ function expectMapAndInbox(
   }
 }
 
-test("atrium mcp exposes board, card, media, edge, gif, search and understanding tools with read/write annotations", async () => {
+test("atrium mcp exposes board, card, media, edge, gif, search, understanding and diagram tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
   const tools = await session.client.listTools();
@@ -106,6 +106,13 @@ test("atrium mcp exposes board, card, media, edge, gif, search and understanding
     "get_context",
     "get_subgraph",
     "read_skill",
+    "create_diagram",
+    "add_diagram_nodes",
+    "update_diagram_nodes",
+    "connect_diagram_nodes",
+    "delete_diagram_elements",
+    "layout_diagram",
+    "get_diagram",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
