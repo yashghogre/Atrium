@@ -24,7 +24,18 @@ export interface Board {
 }
 
 export type CardKind =
-  "sticky" | "note" | "question" | "decision" | "source" | "link" | "heading" | "code" | "table";
+  | "sticky"
+  | "note"
+  | "question"
+  | "decision"
+  | "source"
+  | "link"
+  | "heading"
+  | "code"
+  | "table"
+  | "frame";
+
+export type CardStatus = "todo" | "in progress" | "blocked" | "done";
 
 export interface CardBody {
   text: string;
@@ -46,7 +57,7 @@ export interface Card {
   rev: number;
   source_paths: string[];
   verified_commit: string | null;
-  status: string | null;
+  status: CardStatus | null;
   tags: string[];
   updated_by: string | null;
   updated_at: string;
@@ -60,6 +71,11 @@ export interface CardPatch {
   h?: number;
   rot?: number;
   style?: Record<string, unknown>;
+  parent_id?: string | null;
+  status?: CardStatus | null;
+  tags?: string[];
+  source_paths?: string[];
+  verified_commit?: string | null;
 }
 
 export interface Camera {

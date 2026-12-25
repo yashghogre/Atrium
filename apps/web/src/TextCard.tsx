@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card } from "./api";
 import { kindMeta } from "./cardKinds";
+import { cardAccent } from "./cardStyle";
+import { STATUS_LABELS } from "./status";
 import { useAtrium } from "./store";
 
 function clamp(value: number, min: number, max: number): number {
@@ -64,6 +66,7 @@ function CardText({ kind, text }: { kind: Card["kind"]; text: string }) {
 
 export function TextCard({ card }: { card: Card }) {
   const meta = kindMeta(card.kind);
+  const accent = cardAccent(card.style);
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text);
@@ -271,9 +274,11 @@ export function TextCard({ card }: { card: Card }) {
         height: card.h,
         transform: `rotate(${card.rot}deg)`,
         zIndex: selected ? 10000 : card.z,
+        borderColor: accent.color ?? undefined,
       }}
       aria-label={`${meta.label} card${card.body.text ? `: ${card.body.text}` : ""}`}
       data-card-id={card.id}
+      data-accent={accent.id === "default" ? undefined : accent.id}
       data-selected={selected ? "true" : undefined}
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
@@ -298,6 +303,26 @@ export function TextCard({ card }: { card: Card }) {
           <CardText kind={card.kind} text={card.body.text} />
         )}
       </div>
+      {card.status || card.tags.length > 0 || card.source_paths.length > 0 ? (
+        <div className="cardMeta">
+          {card.status ? (
+            <span className="cardStatus" data-status={card.status}>
+              {STATUS_LABELS[card.status]}
+            </span>
+          ) : null}
+          {card.tags.map((tag) => (
+            <span key={tag} className="cardTag">
+              #{tag}
+            </span>
+          ))}
+          {card.source_paths[0] ? (
+            <span className="cardSource">
+              {card.source_paths[0]}
+              {card.verified_commit ? ` @ ${card.verified_commit.slice(0, 7)}` : ""}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {selected ? (
         <>
           <button

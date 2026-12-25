@@ -104,8 +104,20 @@ export const CARD_KINDS: CardKindMeta[] = [
   },
 ];
 
+const FRAME_META: CardKindMeta = {
+  kind: "frame",
+  label: "Frame",
+  hint: "Named group or status column",
+  defaultW: 240,
+  defaultH: 400,
+  defaultText: "Frame",
+  minW: 120,
+  minH: 120,
+};
+
 const FALLBACK_META = CARD_KINDS[0] as CardKindMeta;
 
 export function kindMeta(kind: CardKind): CardKindMeta {
+  if (kind === "frame") return FRAME_META;
   return CARD_KINDS.find((meta) => meta.kind === kind) ?? FALLBACK_META;
 }

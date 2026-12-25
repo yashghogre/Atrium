@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { listCards, parseCamera } from "./cards";
 import { nowMs } from "./clock";
 import { type GardenStore, withImmediateTransaction } from "./store";
@@ -193,11 +193,15 @@ function insertStarterCards(
   const insert = db.query(
     `INSERT INTO nodes (id, board_id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
                         rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, '{}', 1, '[]', NULL, NULL, '[]', NULL, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 1, ?, ?, ?, ?, NULL, ?)`,
   );
+  const ids: string[] = [];
   template.cards.forEach((starter, index) => {
+    const id = randomUUID();
+    ids.push(id);
+    const parentId = starter.parent === undefined ? null : (ids[starter.parent] ?? null);
     insert.run(
-      randomUUID(),
+      id,
       boardId,
       starter.kind,
       starter.x,
@@ -206,7 +210,12 @@ function insertStarterCards(
       starter.h,
       starter.rot,
       index,
+      parentId,
       JSON.stringify({ text: starter.text }),
+      JSON.stringify(starter.source_paths ?? []),
+      starter.verified_commit ?? null,
+      starter.status ?? null,
+      JSON.stringify(starter.tags ?? []),
       stamp,
     );
   });
@@ -232,7 +241,7 @@ export function createBoard(
     if (!template) {
       throw new BoardError(
         "invalid",
-        `Unknown template "${input.template}". Built-in templates: map, brain, plan, research, decision, temporary.`,
+        `Unknown template "${input.template}". Built-in templates: map, brain, plan, research, decision, tracker, temporary.`,
       );
     }
     if (!template.creatable) {

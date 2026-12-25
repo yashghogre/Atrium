@@ -41,7 +41,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Get card",
       description:
-        "Read one Card by id: kind, text body, position, size, rotation, style, tags, status and revision. Uses the Garden for the current project folder unless garden_id is given.",
+        "Read one Card by id: kind, text body, position, size, rotation, style, status, tags, source link (paths and verified commit), frame and revision. Uses the Garden for the current project folder unless garden_id is given.",
       inputSchema: {
         garden_id: z
           .string()
@@ -69,7 +69,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Create cards",
       description:
-        "Create one or more text Cards on a Board. Each node takes { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }. Kinds: sticky, note, question, decision, source, link, heading, code, table.",
+        "Create one or more text Cards on a Board. Each node takes { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Kinds: sticky, note, question, decision, source, link, heading, code, table. Status is todo, in progress, blocked, done or null; tags are non-empty strings; a source link is source_paths plus the verified_commit it was checked at (a commit needs at least one path).",
       inputSchema: {
         garden_id: z
           .string()
@@ -79,7 +79,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
         nodes: z
           .unknown()
           .describe(
-            "Array of Cards to create: { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }.",
+            "Array of Cards to create: { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }.",
           ),
       },
       annotations: { readOnlyHint: false },
@@ -103,7 +103,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        "Update one or more Cards. Each update takes { id, patch: { body?: { text }, x?, y?, w?, h?, rot?, style? }, expected_rev? }. Rejects stale revisions.",
+        "Update one or more Cards. Each update takes { id, patch: { body?: { text }, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.",
       inputSchema: {
         garden_id: z
           .string()

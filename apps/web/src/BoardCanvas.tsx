@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Camera, CardKind } from "./api";
 import { CARD_KINDS, kindMeta } from "./cardKinds";
+import { FrameCard } from "./FrameCard";
+import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
 import { TextCard } from "./TextCard";
 
@@ -169,7 +171,7 @@ export function BoardCanvas() {
     const target = event.target as Element;
     if (
       target.closest(
-        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill",
+        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill, .statusSummary",
       )
     ) {
       return;
@@ -252,10 +254,16 @@ export function BoardCanvas() {
         className="world"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}
       >
-        {cards.map((card) => (
-          <TextCard key={card.id} card={card} />
-        ))}
+        {cards.map((card) =>
+          card.kind === "frame" ? (
+            <FrameCard key={card.id} card={card} />
+          ) : (
+            <TextCard key={card.id} card={card} />
+          ),
+        )}
       </div>
+
+      <StatusSummary cards={cards} />
 
       {cardError ? (
         <div className="boardAlert" role="alert">

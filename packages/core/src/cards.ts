@@ -1,6 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  type CardStatus,
+  cardStatusSchema,
+  sourcePathsSchema,
+  tagsSchema,
+  verifiedCommitSchema,
+} from "./cardProperties";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -15,6 +22,10 @@ export const TEXT_CARD_KINDS = [
   "table",
 ] as const;
 export type TextCardKind = (typeof TEXT_CARD_KINDS)[number];
+
+/** Frame Cards group Cards; the tracker Template creates them as status columns. */
+export const FRAME_CARD_KIND = "frame" as const;
+export type CardKind = TextCardKind | typeof FRAME_CARD_KIND;
 
 export const CARD_DIMENSIONS: Record<TextCardKind, { w: number; h: number }> = {
   sticky: { w: 240, h: 170 },
@@ -37,7 +48,7 @@ export type CardStyle = Record<string, unknown>;
 export interface CardDto {
   id: string;
   board_id: string;
-  kind: TextCardKind;
+  kind: CardKind;
   x: number;
   y: number;
   w: number;
@@ -50,7 +61,7 @@ export interface CardDto {
   rev: number;
   source_paths: string[];
   verified_commit: string | null;
-  status: string | null;
+  status: CardStatus | null;
   tags: string[];
   updated_by: string | null;
   updated_at: string;
@@ -84,6 +95,11 @@ export interface CardCreateInput {
   h?: number;
   rot?: number;
   style?: CardStyle;
+  parent_id?: string | null;
+  status?: CardStatus | null;
+  tags?: string[];
+  source_paths?: string[];
+  verified_commit?: string | null;
 }
 
 export interface CardPatch {
@@ -94,6 +110,11 @@ export interface CardPatch {
   h?: number;
   rot?: number;
   style?: CardStyle;
+  parent_id?: string | null;
+  status?: CardStatus | null;
+  tags?: string[];
+  source_paths?: string[];
+  verified_commit?: string | null;
 }
 
 export interface CardUpdate {
@@ -115,6 +136,7 @@ const cardBodySchema = z
 
 const styleSchema = z.record(z.string(), z.unknown());
 
+const parentIdSchema = z.string().min(1).nullable();
 const cardCreateSchema = z
   .object({
     kind: z.enum(TEXT_CARD_KINDS),
@@ -125,6 +147,11 @@ const cardCreateSchema = z
     h: z.number().finite().min(40).max(2000).optional(),
     rot: z.number().finite().optional(),
     style: styleSchema.optional(),
+    parent_id: parentIdSchema.optional(),
+    status: cardStatusSchema.nullable().optional(),
+    tags: tagsSchema.optional(),
+    source_paths: sourcePathsSchema.optional(),
+    verified_commit: verifiedCommitSchema.nullable().optional(),
   })
   .strict();
 
@@ -137,6 +164,11 @@ const cardPatchSchema = z
     h: z.number().finite().min(40).max(2000).optional(),
     rot: z.number().finite().optional(),
     style: styleSchema.optional(),
+    parent_id: parentIdSchema.optional(),
+    status: cardStatusSchema.nullable().optional(),
+    tags: tagsSchema.optional(),
+    source_paths: sourcePathsSchema.optional(),
+    verified_commit: verifiedCommitSchema.nullable().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -226,7 +258,7 @@ export function toCardDto(row: CardRow): CardDto {
   return {
     id: row.id,
     board_id: row.board_id,
-    kind: row.kind as TextCardKind,
+    kind: row.kind as CardKind,
     x: row.x,
     y: row.y,
     w: row.w,
@@ -239,7 +271,7 @@ export function toCardDto(row: CardRow): CardDto {
     rev: row.rev,
     source_paths: parseStringArray(row.source_paths_json),
     verified_commit: row.verified_commit,
-    status: row.status,
+    status: row.status as CardStatus | null,
     tags: parseStringArray(row.tags_json),
     updated_by: row.updated_by,
     updated_at: row.updated_at,
@@ -263,6 +295,29 @@ export function boardExists(db: Database, boardId: string): boolean {
     .query<{ found: number }, [string]>("SELECT 1 AS found FROM boards WHERE id = ?")
     .get(boardId);
   return row !== null;
+}
+
+/** A Card's Frame must be another Card of kind frame on the same Board. */
+function validateParentFrame(
+  db: Database,
+  boardId: string,
+  parentId: string,
+  cardId: string | null,
+): void {
+  if (cardId !== null && parentId === cardId) {
+    throw new CardError("invalid", "A card cannot belong to itself.");
+  }
+  const parent = db
+    .query<{ board_id: string; kind: string }, [string]>(
+      "SELECT board_id, kind FROM nodes WHERE id = ?",
+    )
+    .get(parentId);
+  if (!parent || parent.board_id !== boardId) {
+    throw new CardError("invalid", `Frame ${parentId} was not found on this board.`);
+  }
+  if (parent.kind !== FRAME_CARD_KIND) {
+    throw new CardError("invalid", `Card ${parentId} is not a frame.`);
+  }
 }
 
 export function listCards(db: Database, boardId: string): CardDto[] {
@@ -303,10 +358,16 @@ export function createCards(
       `INSERT INTO nodes (
         id, board_id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
         rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 1, '[]', NULL, NULL, '[]', ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     );
     const ids: string[] = [];
     for (const input of inputs) {
+      const sourcePaths = input.source_paths ?? [];
+      const verifiedCommit = input.verified_commit ?? null;
+      if (verifiedCommit !== null && sourcePaths.length === 0) {
+        throw new CardError("invalid", "verified_commit requires at least one source path.");
+      }
+      if (input.parent_id) validateParentFrame(db, boardId, input.parent_id, null);
       const id = randomUUID();
       const dimensions = CARD_DIMENSIONS[input.kind];
       nextZ += 1;
@@ -320,8 +381,13 @@ export function createCards(
         input.h ?? dimensions.h,
         input.rot ?? 0,
         nextZ,
+        input.parent_id ?? null,
         JSON.stringify({ text: input.body?.text ?? "" }),
         JSON.stringify(input.style ?? {}),
+        JSON.stringify(sourcePaths),
+        verifiedCommit,
+        input.status ?? null,
+        JSON.stringify(input.tags ?? []),
         actor,
         now,
       );
@@ -340,6 +406,7 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
     const update = db.query(
       `UPDATE nodes
        SET body_json = ?, style_json = ?, x = ?, y = ?, w = ?, h = ?, rot = ?,
+           parent_id = ?, status = ?, tags_json = ?, source_paths_json = ?, verified_commit = ?,
            rev = ?, updated_by = ?, updated_at = ?
        WHERE id = ?`,
     );
@@ -356,6 +423,31 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
       const existing = toCardDto(row);
       const body = item.patch.body ? { text: item.patch.body.text } : existing.body;
       const style = item.patch.style ? { ...existing.style, ...item.patch.style } : existing.style;
+      const status = item.patch.status !== undefined ? item.patch.status : existing.status;
+      const tags = item.patch.tags ?? existing.tags;
+      const sourcePaths = item.patch.source_paths ?? existing.source_paths;
+      const sourceChanged =
+        item.patch.source_paths !== undefined &&
+        (sourcePaths.length !== existing.source_paths.length ||
+          sourcePaths.some((sourcePath, index) => sourcePath !== existing.source_paths[index]));
+      // Changing the source path drops an old verification commit unless the patch sets a new one.
+      const verifiedCommit =
+        item.patch.verified_commit !== undefined
+          ? item.patch.verified_commit
+          : sourceChanged
+            ? null
+            : existing.verified_commit;
+      if (verifiedCommit !== null && sourcePaths.length === 0) {
+        throw new CardError("invalid", "verified_commit requires at least one source path.");
+      }
+      const parentId =
+        item.patch.parent_id !== undefined ? item.patch.parent_id : existing.parent_id;
+      if (item.patch.parent_id !== undefined && parentId !== null) {
+        if (existing.kind === FRAME_CARD_KIND) {
+          throw new CardError("invalid", "Frames cannot belong to another frame.");
+        }
+        validateParentFrame(db, row.board_id, parentId, item.id);
+      }
       update.run(
         JSON.stringify(body),
         JSON.stringify(style),
@@ -364,6 +456,11 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
         item.patch.w ?? existing.w,
         item.patch.h ?? existing.h,
         item.patch.rot ?? existing.rot,
+        parentId,
+        status,
+        JSON.stringify(tags),
+        JSON.stringify(sourcePaths),
+        verifiedCommit,
         row.rev + 1,
         actor,
         now,

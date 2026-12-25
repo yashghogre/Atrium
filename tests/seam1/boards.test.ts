@@ -133,6 +133,7 @@ test("creates typed boards from built-in templates with starter cards", async ()
     "plan",
     "research",
     "decision",
+    "tracker",
     "temporary",
   ]);
   expect(templates.body.templates.find((template) => template.id === "map")?.creatable).toBe(false);

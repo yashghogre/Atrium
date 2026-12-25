@@ -367,6 +367,11 @@ interface CardResult {
   style: Record<string, unknown>;
   rev: number;
   updated_at: string;
+  parent_id: string | null;
+  status: string | null;
+  tags: string[];
+  source_paths: string[];
+  verified_commit: string | null;
 }
 
 test("create_nodes, update_nodes and get_node share text card content, geometry and structured errors", async () => {
@@ -515,4 +520,141 @@ test("create_nodes, update_nodes and get_node share text card content, geometry 
   });
   expect(missingUpdate.isError).toBe(true);
   expect(missingUpdate.error?.code).toBe("not_found");
+});
+
+test("create_nodes, update_nodes and get_node read and write status, tags and source links with structured errors", async () => {
+  const garden = ws.initGarden("alpha");
+  session = await connectMcp(ws, { cwd: garden.dir });
+  const map = (await callListBoards(session)).result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const created = await callTool<{ ok: boolean; ids: string[]; cards: CardResult[] }>(
+    session,
+    "create_nodes",
+    {
+      board_id: map.id,
+      nodes: [
+        {
+          kind: "note",
+          body: { text: "Tracked finding" },
+          status: "in progress",
+          tags: [" ui ", "ui", "polish"],
+          source_paths: [" src/app.ts "],
+          verified_commit: " abc1234 ",
+        },
+      ],
+    },
+  );
+  expect(created.isError).toBe(false);
+  const card = created.result?.cards[0];
+  if (!card) throw new Error("Expected created card");
+  expect(card).toMatchObject({
+    status: "in progress",
+    tags: ["ui", "polish"],
+    source_paths: ["src/app.ts"],
+    verified_commit: "abc1234",
+    parent_id: null,
+    rev: 1,
+  });
+
+  const read = await callTool<CardResult>(session, "get_node", { id: card.id });
+  expect(read.isError).toBe(false);
+  expect(read.result).toMatchObject({
+    status: "in progress",
+    tags: ["ui", "polish"],
+    source_paths: ["src/app.ts"],
+    verified_commit: "abc1234",
+    rev: 1,
+  });
+
+  const updated = await callTool<{ ok: boolean; ids: string[]; cards: CardResult[] }>(
+    session,
+    "update_nodes",
+    {
+      nodes: [
+        {
+          id: card.id,
+          patch: {
+            status: "done",
+            tags: ["api"],
+            source_paths: ["docs/spec.md"],
+            verified_commit: "def5678",
+          },
+          expected_rev: 1,
+        },
+      ],
+    },
+  );
+  expect(updated.isError).toBe(false);
+  expect(updated.result?.cards[0]).toMatchObject({
+    id: card.id,
+    status: "done",
+    tags: ["api"],
+    source_paths: ["docs/spec.md"],
+    verified_commit: "def5678",
+    rev: 2,
+  });
+  const reread = await callTool<CardResult>(session, "get_node", { id: card.id });
+  expect(reread.result).toMatchObject({
+    status: "done",
+    tags: ["api"],
+    source_paths: ["docs/spec.md"],
+    verified_commit: "def5678",
+    rev: 2,
+  });
+
+  const cleared = await callTool<{ ok: boolean; cards: CardResult[] }>(session, "update_nodes", {
+    nodes: [
+      {
+        id: card.id,
+        patch: { status: null, tags: [], source_paths: [], verified_commit: null },
+        expected_rev: 2,
+      },
+    ],
+  });
+  expect(cleared.isError).toBe(false);
+  expect(cleared.result?.cards[0]).toMatchObject({
+    status: null,
+    tags: [],
+    source_paths: [],
+    verified_commit: null,
+    rev: 3,
+  });
+
+  const invalidCreates: Array<[string, Record<string, unknown>]> = [
+    ["unknown status", { kind: "note", status: "later" }],
+    ["empty tag", { kind: "note", tags: ["  "] }],
+    ["commit without a path", { kind: "note", verified_commit: "abc1234" }],
+    ["empty commit", { kind: "note", source_paths: ["a.ts"], verified_commit: " " }],
+  ];
+  for (const [label, node] of invalidCreates) {
+    const response = await callTool(session, "create_nodes", {
+      board_id: map.id,
+      nodes: [node],
+    });
+    expect(response.isError, `${label}: isError`).toBe(true);
+    expect(response.error?.code, `${label}: code`).toBe("invalid");
+    expect(response.error?.message.length, `${label}: message`).toBeGreaterThan(0);
+  }
+
+  const invalidUpdates: Array<[string, Record<string, unknown>]> = [
+    ["unknown status", { status: "doing" }],
+    ["non-array tags", { tags: "ui" }],
+    ["empty source path", { source_paths: [""] }],
+    ["commit without a path", { verified_commit: "abc1234" }],
+  ];
+  for (const [label, patch] of invalidUpdates) {
+    const response = await callTool(session, "update_nodes", {
+      nodes: [{ id: card.id, patch, expected_rev: 3 }],
+    });
+    expect(response.isError, `${label}: isError`).toBe(true);
+    expect(response.error?.code, `${label}: code`).toBe("invalid");
+  }
+  const stale = await callTool(session, "update_nodes", {
+    nodes: [{ id: card.id, patch: { status: "todo" }, expected_rev: 2 }],
+  });
+  expect(stale.isError).toBe(true);
+  expect(stale.error?.code).toBe("stale_rev");
+  const afterInvalid = await callTool<CardResult>(session, "get_node", { id: card.id });
+  expect(afterInvalid.result).toMatchObject({ status: null, rev: 3 });
 });

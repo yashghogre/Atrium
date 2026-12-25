@@ -1,3 +1,4 @@
+import type { CardStatus } from "./cardProperties";
 import type { BoardType, Space } from "./types";
 
 export const STARTER_CARD_KINDS = [
@@ -7,6 +8,8 @@ export const STARTER_CARD_KINDS = [
   "decision",
   "source",
   "link",
+  "sticky",
+  "frame",
 ] as const;
 export type StarterCardKind = (typeof STARTER_CARD_KINDS)[number];
 
@@ -18,9 +21,23 @@ export interface StarterCard {
   w: number;
   h: number;
   rot: number;
+  status?: CardStatus | null;
+  tags?: readonly string[];
+  source_paths?: readonly string[];
+  verified_commit?: string | null;
+  /** Index of an earlier StarterCard that is this Card's Frame. */
+  parent?: number;
 }
 
-export const TEMPLATE_IDS = ["map", "brain", "plan", "research", "decision", "temporary"] as const;
+export const TEMPLATE_IDS = [
+  "map",
+  "brain",
+  "plan",
+  "research",
+  "decision",
+  "tracker",
+  "temporary",
+] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 export interface BuiltinTemplate {
@@ -47,9 +64,41 @@ function card(
   w: number,
   h: number,
   rot: number,
+  extra: Partial<StarterCard> = {},
 ): StarterCard {
-  return { kind, text, x, y, w, h, rot };
+  return { kind, text, x, y, w, h, rot, ...extra };
 }
+
+/**
+ * Tracker snapshot: four Frame Cards form status columns, each starter Card
+ * carries the status of its column. Counts derive from Card statuses, not kind.
+ */
+const TRACKER_CARDS: readonly StarterCard[] = [
+  card("frame", "Todo", 40, 140, 214, 430, 0),
+  card("frame", "In progress", 272, 140, 214, 430, 0),
+  card("frame", "Blocked", 504, 140, 214, 430, 0),
+  card("frame", "Done", 736, 140, 214, 430, 0),
+  card("note", "Break the goal into tasks.", 54, 194, 186, 118, 0, {
+    status: "todo",
+    parent: 0,
+  }),
+  card("sticky", "First task to pick up.", 54, 326, 186, 118, 0, {
+    status: "todo",
+    parent: 0,
+  }),
+  card("note", "What is being worked on now.", 286, 194, 186, 118, 0, {
+    status: "in progress",
+    parent: 1,
+  }),
+  card("note", "What is waiting, and on what?", 518, 194, 186, 118, 0, {
+    status: "blocked",
+    parent: 2,
+  }),
+  card("note", "What is finished.", 750, 194, 186, 118, 0, {
+    status: "done",
+    parent: 3,
+  }),
+];
 
 /** Fixed snapshots copied into new Boards. Never mutate; read-only built-ins. */
 export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
@@ -131,6 +180,17 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
       card("decision", "Final call: the option we choose.", 80, 372, 250, 140, 0.9),
       card("source", "Link the plan or document this came from.", 360, 372, 250, 140, -0.7),
     ],
+  },
+  {
+    id: "tracker",
+    name: "Tracker",
+    description: "Status columns with derived counts",
+    title: "Untitled tracker",
+    type: "plan",
+    space: "work",
+    temporary: false,
+    creatable: true,
+    cards: TRACKER_CARDS,
   },
   {
     id: "temporary",

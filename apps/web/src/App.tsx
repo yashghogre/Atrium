@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Board } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
+import { Inspector } from "./Inspector";
 import { useAtrium } from "./store";
 
 const SPACES = [
@@ -347,6 +348,7 @@ function Stage({
         </header>
         <BoardActions board={activeBoard} />
         <BoardCanvas />
+        <Inspector />
       </div>
     </main>
   );

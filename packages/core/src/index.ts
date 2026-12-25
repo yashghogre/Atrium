@@ -1,4 +1,5 @@
 export * from "./boards";
+export * from "./cardProperties";
 export * from "./cards";
 export * from "./clock";
 export * from "./migrations";
