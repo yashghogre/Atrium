@@ -140,6 +140,34 @@ export async function handleAssetRoute(
       return json({ asset: result.asset, deduped: result.deduped }, 201);
     }
 
+    const gardenAssetMatch = /^\/api\/gardens\/([^/]+)\/assets\/([^/]+)(\/meta)?$/.exec(pathname);
+    if (gardenAssetMatch) {
+      if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
+      const gardenId = decodePart(gardenAssetMatch[1] as string);
+      const garden = getGarden(gardenId);
+      if (!garden) return jsonError(404, "not_found", `Garden ${gardenId} is not registered.`);
+      const store = storeForGarden(ctx, garden);
+      if (!store) {
+        return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
+      }
+      const assetId = assertAssetId(decodePart(gardenAssetMatch[2] as string));
+      if (gardenAssetMatch[3]) {
+        const asset = readAssetMeta(store.database, assetId);
+        if (!asset) {
+          return jsonError(404, "not_found", `Asset ${assetId} was not found in this Garden.`);
+        }
+        return json({ asset });
+      }
+      const found = readAssetBytes(store.database, assetId);
+      if (!found) {
+        return jsonError(404, "not_found", `Asset ${assetId} was not found in this Garden.`);
+      }
+      const body = new Blob([found.bytes as BlobPart], { type: found.asset.mime });
+      return new Response(body, {
+        headers: assetHeaders(found.asset.mime, found.asset.filename, found.bytes.length),
+      });
+    }
+
     const metaMatch = /^\/api\/assets\/([^/]+)\/meta$/.exec(pathname);
     if (metaMatch) {
       if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");

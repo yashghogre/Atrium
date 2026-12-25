@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type Board, type ChangeEvent, getClientOrigin } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
+import { startContextPublisher } from "./contextPublisher";
 import { Inspector } from "./Inspector";
 import { SaveTemplateButton } from "./SaveTemplateButton";
 import { SearchPalette } from "./SearchPalette";
@@ -427,6 +428,12 @@ export function App() {
       if (retry) clearTimeout(retry);
       socket?.close();
     };
+  }, [token]);
+
+  // Publish active Board, selection, diagram selection and camera to daemon memory for get_context.
+  useEffect(() => {
+    if (!token) return;
+    return startContextPublisher(token);
   }, [token]);
 
   // ⌘Z / Ctrl+Z outside text inputs undoes only the person's latest edit.

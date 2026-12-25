@@ -418,6 +418,29 @@ export function listChanges(
   return { latest_rev: latestChangeRev(db), changes: rows.map(toChangeRecord) };
 }
 
+/** Latest changes for compact context reads, oldest first, at most `limit` rows. */
+export function listRecentChanges(
+  db: Database,
+  options: { limit?: number; board_id?: string } = {},
+): ChangeRecord[] {
+  const limit = options.limit ?? 10;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    throw new HistoryError("invalid", "limit must be an integer from 1 to 1000.");
+  }
+  const rows = options.board_id
+    ? db
+        .query<ChangeRow, [string, number]>(
+          `SELECT ${CHANGE_COLUMNS} FROM changes WHERE board_id = ? ORDER BY rev DESC LIMIT ?`,
+        )
+        .all(options.board_id, limit)
+    : db
+        .query<ChangeRow, [number]>(
+          `SELECT ${CHANGE_COLUMNS} FROM changes ORDER BY rev DESC LIMIT ?`,
+        )
+        .all(limit);
+  return rows.reverse().map(toChangeRecord);
+}
+
 function readChangeRow(db: Database, rev: number): ChangeRow | null {
   return db
     .query<ChangeRow, [number]>(`SELECT ${CHANGE_COLUMNS} FROM changes WHERE rev = ?`)

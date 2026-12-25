@@ -221,3 +221,180 @@ export function callSearch(
 ): Promise<ToolCallOutcome<SearchResponseView>> {
   return callTool<SearchResponseView>(session, "search", args);
 }
+
+export interface GardenView {
+  id: string;
+  name: string;
+  path: string;
+  db_path: string;
+  created_at: string;
+  last_opened_at: string | null;
+}
+
+export interface ListGardensResult {
+  gardens: GardenView[];
+}
+
+export function callListGardens(session: McpSession): Promise<ToolCallOutcome<ListGardensResult>> {
+  return callTool<ListGardensResult>(session, "list_gardens", {});
+}
+
+export interface OutlineCardView {
+  id: string;
+  board_id: string;
+  kind: string;
+  title: string;
+  snippet: string;
+  status: string | null;
+  tags: string[];
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  parent_id: string | null;
+  rev: number;
+  edge_count: { outgoing: number; incoming: number; total: number };
+  diagram_id: string | null;
+}
+
+export interface OutlineFrameView {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  card_ids: string[];
+}
+
+export interface OutlineDiagramView {
+  id: string;
+  node_id: string;
+  diagram_type: string;
+  source_lang: string;
+  node_count: number;
+  edge_count: number;
+  rev: number;
+}
+
+export interface BoardOutlineView {
+  garden: { id: string; name: string; path: string };
+  board: BoardView;
+  frames: OutlineFrameView[];
+  cards: OutlineCardView[];
+  diagrams: OutlineDiagramView[];
+  edge_count: number;
+  counts: { cards: number; frames: number; edges: number; diagrams: number };
+}
+
+export function callGetBoardOutline(
+  session: McpSession,
+  args: { board_id: string; garden_id?: string },
+): Promise<ToolCallOutcome<BoardOutlineView>> {
+  return callTool<BoardOutlineView>(session, "get_board_outline", args);
+}
+
+export interface ContextCardView {
+  id: string;
+  board_id: string;
+  kind: string;
+  title: string;
+  snippet: string;
+  status: string | null;
+  tags: string[];
+  rev: number;
+}
+
+export interface ContextView {
+  garden: { id: string; name: string; path: string };
+  source: "ui" | "fallback";
+  active_board: BoardView | null;
+  selected_cards: ContextCardView[];
+  selected_diagram_id: string | null;
+  selected_diagram_node_ids: string[];
+  camera: { x: number; y: number; z: number };
+  recent_changes: Array<{
+    rev: number;
+    actor: string;
+    actor_kind: string;
+    op: string;
+    board_id: string | null;
+    node_id: string | null;
+    summary: string;
+    created_at: string;
+  }>;
+  latest_rev: number;
+  updated_at: string | null;
+}
+
+export function callGetContext(
+  session: McpSession,
+  args: { board_id?: string; garden_id?: string } = {},
+): Promise<ToolCallOutcome<ContextView>> {
+  return callTool<ContextView>(session, "get_context", args);
+}
+
+export interface SubgraphNodeView {
+  id: string;
+  board_id: string;
+  kind: string;
+  title: string;
+  snippet: string;
+  status: string | null;
+  tags: string[];
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  parent_id: string | null;
+  rev: number;
+}
+
+export interface SubgraphView {
+  garden: { id: string; name: string; path: string };
+  start_id: string;
+  depth: number;
+  nodes: SubgraphNodeView[];
+  edges: EdgeView[];
+  diagrams: Array<{
+    id: string;
+    node_id: string;
+    diagram_type: string;
+    source_lang: string;
+    nodes: unknown[];
+    edges: unknown[];
+    rev: number;
+  }>;
+  counts: { nodes: number; edges: number; diagrams: number };
+}
+
+export function callGetSubgraph(
+  session: McpSession,
+  args: { id: string; depth?: number; garden_id?: string },
+): Promise<ToolCallOutcome<SubgraphView>> {
+  return callTool<SubgraphView>(session, "get_subgraph", args);
+}
+
+export interface SkillIndexView {
+  name: string;
+  description: string;
+  uri: string;
+  topics: Array<{ id: string; title: string; description: string; uri: string }>;
+}
+
+export interface SkillTopicView {
+  topic: string;
+  title: string;
+  description: string;
+  uri: string;
+  content: string;
+}
+
+export function callReadSkill(
+  session: McpSession,
+  args: { topic?: string } = {},
+): Promise<ToolCallOutcome<SkillIndexView | SkillTopicView>> {
+  return callTool<SkillIndexView | SkillTopicView>(session, "read_skill", args);
+}

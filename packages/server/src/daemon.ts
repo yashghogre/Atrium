@@ -67,6 +67,7 @@ export async function runDaemon(): Promise<void> {
       webDist: resolveWebDist(),
       stores: new Map(),
       wsClients: new Set<ServerWebSocket<WsData>>(),
+      contexts: new Map(),
     };
     const ctx = context;
     const handler = createHandler(ctx);
