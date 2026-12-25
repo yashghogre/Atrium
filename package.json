@@ -18,7 +18,7 @@
     "build": "bun run build:web && bun run build:cli",
     "test:api": "bun test tests/seam1",
     "test:mcp": "bun test tests/seam2",
-    "test:ui": "playwright test",
+    "test:ui": "bun run build:web && playwright test",
     "test": "bun run test:api && bun run test:mcp && bun run test:ui"
   },
   "devDependencies": {
