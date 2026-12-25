@@ -158,12 +158,44 @@ export class ApiError extends Error {
   }
 }
 
+export type ChangeActorKind = "person" | "agent" | "system";
+
+export interface ChangeEvent {
+  type: "change";
+  garden_id: string;
+  origin: string | null;
+  change_rev: number | null;
+  actor: string;
+  actor_kind: ChangeActorKind;
+  op: string;
+  board_id: string | null;
+  node_id: string | null;
+  changed: { boards: string[]; cards: string[]; edges: string[] };
+  board_rev?: number;
+  created_at: string;
+}
+
+const clientOrigin =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `web-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+
+/** Per-tab id echoed by WebSocket change events so the writer ignores its own edits. */
+export function getClientOrigin(): string {
+  return clientOrigin;
+}
+
+const ORIGIN_HEADERS = { "x-atrium-origin": clientOrigin };
+
 export async function apiRequest<T>(
   token: string,
   path: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    ...ORIGIN_HEADERS,
+  };
   if (options.body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(path, {
     method: options.method ?? "GET",
@@ -209,7 +241,10 @@ export async function uploadAsset(
   if (options.durationMs !== undefined && Number.isFinite(options.durationMs)) {
     params.set("duration_ms", String(Math.max(0, Math.round(options.durationMs))));
   }
-  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    ...ORIGIN_HEADERS,
+  };
   if (file.type) headers["content-type"] = file.type;
   const query = params.toString();
   const response = await fetch(

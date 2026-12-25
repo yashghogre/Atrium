@@ -155,7 +155,7 @@ test("creates a Portal from the insert menu picker and opens its target Board wh
 }) => {
   ws.initGarden("alpha");
   const open = await ws.open("alpha");
-  const target = await ws.api<{ board: { id: string; title: string } }>(
+  const target = await ws.api<{ board: { id: string; title: string; rev: number } }>(
     open,
     `/api/gardens/${open.gardenId}/boards`,
     { method: "POST", body: { type: "plan", space: "work", title: "Target plan" } },
@@ -164,7 +164,7 @@ test("creates a Portal from the insert menu picker and opens its target Board wh
   const archived = await ws.api<{ board: { status: string } }>(
     open,
     `/api/boards/${target.body.board.id}`,
-    { method: "PATCH", body: { archive: true } },
+    { method: "PATCH", body: { archive: true, expected_rev: target.body.board.rev } },
   );
   expect(archived.status).toBe(200);
   expect(archived.body.board.status).toBe("archived");

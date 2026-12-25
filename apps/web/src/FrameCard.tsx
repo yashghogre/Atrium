@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card } from "./api";
 import { kindMeta } from "./cardKinds";
+import { ConflictBanner } from "./ConflictBanner";
 import { statusForColumnTitle } from "./status";
 import { useAtrium } from "./store";
 
@@ -14,7 +15,15 @@ export function FrameCard({ card }: { card: Card }) {
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text);
+  const [conflict, setConflict] = useState(false);
   const editingRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const conflictRef = useRef(conflict);
+  conflictRef.current = conflict;
+  const baseTextRef = useRef(card.body.text);
+  const baseRevRef = useRef(card.rev);
+  const savingRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const stopDragRef = useRef<(() => void) | null>(null);
 
@@ -38,27 +47,87 @@ export function FrameCard({ card }: { card: Card }) {
     }
   }, [editing]);
 
+  useEffect(() => {
+    if (!editingRef.current) {
+      baseTextRef.current = card.body.text;
+      baseRevRef.current = card.rev;
+      return;
+    }
+    if (card.body.text === baseTextRef.current) {
+      baseRevRef.current = card.rev;
+      return;
+    }
+    if (draftRef.current === baseTextRef.current) {
+      baseTextRef.current = card.body.text;
+      baseRevRef.current = card.rev;
+      draftRef.current = card.body.text;
+      setDraft(card.body.text);
+      setConflict(false);
+      return;
+    }
+    setConflict(true);
+  }, [card.body.text, card.rev]);
+
   function beginEdit(): void {
     if (editingRef.current) return;
     editingRef.current = true;
+    baseTextRef.current = card.body.text;
+    baseRevRef.current = card.rev;
+    draftRef.current = card.body.text;
     setDraft(card.body.text);
+    setConflict(false);
     setEditing(true);
   }
 
-  function commitEdit(): void {
-    if (!editingRef.current) return;
-    editingRef.current = false;
-    const text = draft;
-    setEditing(false);
-    if (text !== card.body.text) {
-      void useAtrium.getState().saveCardPatch(card.id, { body: { text } });
+  async function commitEdit(): Promise<void> {
+    if (!editingRef.current || savingRef.current) return;
+    if (conflictRef.current) return;
+    const text = draftRef.current;
+    if (text === baseTextRef.current) {
+      editingRef.current = false;
+      setEditing(false);
+      setConflict(false);
+      return;
     }
+    savingRef.current = true;
+    const ok = await useAtrium.getState().saveCardText(card.id, text, baseRevRef.current);
+    savingRef.current = false;
+    if (!editingRef.current) return;
+    if (ok) {
+      baseTextRef.current = text;
+      editingRef.current = false;
+      setEditing(false);
+      setConflict(false);
+      return;
+    }
+    const latest = useAtrium.getState().cards.find((item) => item.id === card.id);
+    if (latest && latest.body.text !== baseTextRef.current) setConflict(true);
   }
 
   function cancelEdit(): void {
     editingRef.current = false;
     setEditing(false);
+    setConflict(false);
+    baseTextRef.current = card.body.text;
+    baseRevRef.current = card.rev;
+    draftRef.current = card.body.text;
     setDraft(card.body.text);
+  }
+
+  function showAgentVersion(): void {
+    baseTextRef.current = card.body.text;
+    baseRevRef.current = card.rev;
+    draftRef.current = card.body.text;
+    setDraft(card.body.text);
+    setConflict(false);
+    editorRef.current?.focus();
+  }
+
+  function keepMine(): void {
+    baseTextRef.current = card.body.text;
+    baseRevRef.current = card.rev;
+    setConflict(false);
+    editorRef.current?.focus();
   }
 
   function onEditorKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
@@ -71,7 +140,7 @@ export function FrameCard({ card }: { card: Card }) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      commitEdit();
+      void commitEdit();
     }
   }
 
@@ -200,11 +269,14 @@ export function FrameCard({ card }: { card: Card }) {
           aria-label="Edit frame title"
           value={draft}
           spellCheck={false}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            draftRef.current = event.target.value;
+            setDraft(event.target.value);
+          }}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
-          onBlur={commitEdit}
+          onBlur={() => void commitEdit()}
           onKeyDown={onEditorKeyDown}
         />
       ) : (
@@ -213,6 +285,9 @@ export function FrameCard({ card }: { card: Card }) {
           <span className="frameCardCount">{count}</span>
         </section>
       )}
+      {editing && conflict ? (
+        <ConflictBanner onShowAgent={showAgentVersion} onKeepMine={keepMine} />
+      ) : null}
       {selected ? (
         <>
           <button

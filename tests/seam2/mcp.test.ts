@@ -96,6 +96,8 @@ test("atrium mcp exposes board, card, media and edge tools with read/write annot
     "get_media",
     "create_edges",
     "delete_edges",
+    "changes_since",
+    "revert_change",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -140,6 +142,9 @@ test("atrium mcp exposes board, card, media and edge tools with read/write annot
   expect(
     Object.keys((byName.get("get_media")?.inputSchema.properties ?? {}) as Record<string, unknown>),
   ).toEqual(["garden_id", "asset_id"]);
+  expect(byName.get("changes_since")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("revert_change")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("revert_change")?.annotations?.destructiveHint).toBe(true);
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {
@@ -255,6 +260,7 @@ test("create_board and update_board create from templates, move, reorder, set te
   const temp = await callUpdateBoard(session, {
     board_id: board.id,
     patch: { temporary: true },
+    expected_rev: 2,
   });
   expect(temp.isError).toBe(false);
   expect(temp.result?.board.temporary).toBe(true);
@@ -264,6 +270,7 @@ test("create_board and update_board create from templates, move, reorder, set te
   const kept = await callUpdateBoard(session, {
     board_id: board.id,
     patch: { keep: true },
+    expected_rev: 3,
   });
   expect(kept.isError).toBe(false);
   expect(kept.result?.board).toMatchObject({ temporary: false, temp_until: null, rev: 4 });
@@ -271,6 +278,7 @@ test("create_board and update_board create from templates, move, reorder, set te
   const archived = await callUpdateBoard(session, {
     board_id: board.id,
     patch: { archive: true },
+    expected_rev: 4,
   });
   expect(archived.isError).toBe(false);
   expect(archived.result?.board).toMatchObject({
@@ -306,6 +314,7 @@ test("create_board and update_board return structured errors for invalid templat
   const unknown = await callUpdateBoard(session, {
     board_id: "not-a-board",
     patch: { title: "Nope" },
+    expected_rev: 1,
   });
   expect(unknown.isError).toBe(true);
   expect(unknown.error?.code).toBe("not_found");
@@ -321,6 +330,7 @@ test("create_board and update_board return structured errors for invalid templat
   const archiveMap = await callUpdateBoard(session, {
     board_id: mapBoard.id,
     patch: { archive: true },
+    expected_rev: mapBoard.rev,
   });
   expect(archiveMap.isError).toBe(true);
   expect(archiveMap.error?.code).toBe("invalid");
@@ -337,6 +347,7 @@ test("create_board and update_board return structured errors for invalid templat
   const contradictory = await callUpdateBoard(session, {
     board_id: board.id,
     patch: { temporary: true, keep: true },
+    expected_rev: board.rev,
   });
   expect(contradictory.isError).toBe(true);
   expect(contradictory.error?.code).toBe("invalid");
@@ -344,6 +355,7 @@ test("create_board and update_board return structured errors for invalid templat
   const direct = await callTool(session, "update_board", {
     board_id: board.id,
     patch: { space: "archive" },
+    expected_rev: board.rev,
   });
   expect(direct.isError).toBe(true);
   expect(direct.error?.code).toBe("invalid");
@@ -507,7 +519,7 @@ test("create_nodes, update_nodes and get_node share text card content, geometry 
   expect(invalidKind.isError).toBe(true);
   expect(invalidKind.error?.code).toBe("invalid");
   const invalidUpdate = await callTool(session, "update_nodes", {
-    nodes: [{ id: sticky.id, patch: { body: { text: 42 } } }],
+    nodes: [{ id: sticky.id, patch: { body: { text: 42 } }, expected_rev: 2 }],
   });
   expect(invalidUpdate.isError).toBe(true);
   expect(invalidUpdate.error?.code).toBe("invalid");
@@ -526,7 +538,7 @@ test("create_nodes, update_nodes and get_node share text card content, geometry 
   expect(missingBoard.isError).toBe(true);
   expect(missingBoard.error?.code).toBe("not_found");
   const missingUpdate = await callTool(session, "update_nodes", {
-    nodes: [{ id: "missing-card", patch: { x: 1 } }],
+    nodes: [{ id: "missing-card", patch: { x: 1 }, expected_rev: 1 }],
   });
   expect(missingUpdate.isError).toBe(true);
   expect(missingUpdate.error?.code).toBe("not_found");
@@ -679,7 +691,7 @@ test("create_edges and delete_edges persist labelled edges and return structured
   expect(byName.get("delete_edges")?.annotations?.destructiveHint).toBe(true);
   expect(byName.get("create_edges")?.inputSchema.required ?? []).toContain("board_id");
   expect(byName.get("create_edges")?.inputSchema.required ?? []).toContain("edges");
-  expect(byName.get("delete_edges")?.inputSchema.required ?? []).toContain("ids");
+  expect(byName.get("delete_edges")?.inputSchema.required ?? []).toContain("edges");
 
   const boards = await callListBoards(session);
   const map = boards.result?.boards.find((board) => board.space === "map");
@@ -780,13 +792,17 @@ test("create_edges and delete_edges persist labelled edges and return structured
   expect(missingBoard.isError).toBe(true);
   expect(missingBoard.error?.code).toBe("not_found");
 
-  const missingDelete = await callDeleteEdges(session, { ids: ["missing-edge"] });
+  const missingDelete = await callDeleteEdges(session, {
+    edges: [{ id: "missing-edge", expected_rev: 1 }],
+  });
   expect(missingDelete.isError).toBe(true);
   expect(missingDelete.error?.code).toBe("not_found");
 
-  const deleted = await callDeleteEdges(session, { ids: [edge.id] });
+  const deleted = await callDeleteEdges(session, {
+    edges: [{ id: edge.id, expected_rev: edge.rev }],
+  });
   expect(deleted.isError).toBe(false);
-  expect(deleted.result).toEqual({ ok: true, ids: [edge.id] });
+  expect(deleted.result).toMatchObject({ ok: true, ids: [edge.id] });
   const afterDelete = await callTool<{ edges: unknown[] }>(session, "get_node", { id: a.id });
   expect(afterDelete.result?.edges).toEqual([]);
 });
@@ -821,7 +837,7 @@ test("create_nodes and update_nodes carry Frame membership and Portal targets th
   });
 
   const joined = await callTool<{ cards: CardResult[] }>(session, "update_nodes", {
-    nodes: [{ id: sticky.id, patch: { parent_id: frame.id } }],
+    nodes: [{ id: sticky.id, patch: { parent_id: frame.id }, expected_rev: 1 }],
   });
   expect(joined.isError).toBe(false);
   const read = await callTool<CardResult & { parent_id: string | null }>(session, "get_node", {

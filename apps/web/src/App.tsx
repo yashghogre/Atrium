@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Board } from "./api";
+import { type Board, type ChangeEvent, getClientOrigin } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { Inspector } from "./Inspector";
 import { useAtrium } from "./store";
@@ -371,8 +371,18 @@ export function App() {
     const connect = () => {
       const protocol = window.location.protocol === "https:" ? "wss" : "ws";
       socket = new WebSocket(
-        `${protocol}://${window.location.host}/ws?token=${encodeURIComponent(token)}&client=web`,
+        `${protocol}://${window.location.host}/ws?token=${encodeURIComponent(token)}&client=web&origin=${encodeURIComponent(getClientOrigin())}`,
       );
+      socket.addEventListener("message", (event) => {
+        try {
+          const data = JSON.parse(String(event.data)) as { type?: string };
+          if (data.type === "change") {
+            void useAtrium.getState().handleChangeEvent(data as ChangeEvent);
+          }
+        } catch {
+          // Ignore malformed frames; the socket stays open for later events.
+        }
+      });
       socket.addEventListener("close", () => {
         if (!closed) retry = setTimeout(connect, 1000);
       });
@@ -384,6 +394,27 @@ export function App() {
       socket?.close();
     };
   }, [token]);
+
+  // ⌘Z / Ctrl+Z outside text inputs undoes only the person's latest edit.
+  // Inside inputs and editors the browser's native text undo stays in charge.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "z") return;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (typing) return;
+      event.preventDefault();
+      void useAtrium.getState().undoLastChange();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <div className="app">

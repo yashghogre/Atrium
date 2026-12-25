@@ -166,9 +166,14 @@ export class TestWorkspace {
   async api<T>(
     open: OpenResult,
     apiPath: string,
-    options: { token?: string | null; method?: string; body?: unknown } = {},
+    options: {
+      token?: string | null;
+      method?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<{ status: number; body: T }> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
     const token = options.token === undefined ? open.token : options.token;
     if (token) headers.authorization = `Bearer ${token}`;
     if (options.body !== undefined) headers["content-type"] = "application/json";

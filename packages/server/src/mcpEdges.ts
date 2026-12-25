@@ -65,13 +65,19 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ edges: EdgeDto[] }>(
+        const payload = await deps.request<{ edges: EdgeDto[]; change_rev: number }>(
           runtime,
           "POST",
           `/api/boards/${encodeURIComponent(board_id)}/edges`,
           { edges },
         );
-        return { ok: true, ids: payload.edges.map((edge) => edge.id), edges: payload.edges };
+        return {
+          ok: true,
+          ids: payload.edges.map((edge) => edge.id),
+          edges: payload.edges,
+          rev: payload.change_rev,
+          change_rev: payload.change_rev,
+        };
       }),
   );
 
@@ -80,13 +86,15 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
     {
       title: "Delete edges",
       description:
-        "Delete one or more edges by id. All ids must exist; missing edges return a structured not_found error and nothing is deleted.",
+        "Delete one or more edges by id at their expected revisions. Each entry takes { id, expected_rev } where expected_rev is required and must match the edge's loaded revision. All ids must exist at the expected revision; missing or stale edges return a structured error and nothing is deleted.",
       inputSchema: {
         garden_id: z
           .string()
           .optional()
           .describe("Garden id to write instead of the Garden for the current project folder."),
-        ids: z.unknown().describe("Array of edge ids to delete."),
+        edges: z
+          .unknown()
+          .describe("Array of edges to delete: { id, expected_rev } with expected_rev required."),
       },
       annotations: {
         readOnlyHint: false,
@@ -95,17 +103,22 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
         openWorldHint: false,
       },
     },
-    async ({ garden_id, ids }) =>
+    async ({ garden_id, edges }) =>
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ ok: boolean; ids: string[] }>(
+        const payload = await deps.request<{ ok: boolean; ids: string[]; change_rev: number }>(
           runtime,
           "DELETE",
           "/api/edges",
-          { ids },
+          { edges },
         );
-        return { ok: true, ids: payload.ids };
+        return {
+          ok: true,
+          ids: payload.ids,
+          rev: payload.change_rev,
+          change_rev: payload.change_rev,
+        };
       }),
   );
 }

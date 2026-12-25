@@ -2037,3 +2037,63 @@ button {
   border-color: var(--accent-border);
   color: #fff;
 }
+
+/* ---------- live conflict banner ---------- */
+.conflictBanner {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #6b2f38;
+  background: rgba(35, 19, 23, 0.97);
+  color: #ffd9de;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  cursor: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.conflictText {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ffd9de;
+}
+
+.conflictActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.conflictBtn {
+  border: 1px solid #6b2f38;
+  background: #2a1418;
+  color: #ffd9de;
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 4px 9px;
+  border-radius: 999px;
+}
+
+.conflictBtn:hover {
+  border-color: #b8566a;
+  background: #35181e;
+}
+
+.conflictBtnPrimary {
+  border-color: #3d7a55;
+  background: #14261b;
+  color: #dff7e6;
+}
+
+.conflictBtnPrimary:hover {
+  border-color: #8ce99a;
+  background: #193122;
+}

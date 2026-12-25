@@ -302,7 +302,7 @@ test("stores Assets by SHA-256, dedupes across Cards, and keeps shared Assets af
   });
   const badPatch = await ws.api<ApiErrorBody>(open, `/api/cards/${firstImage.id}`, {
     method: "PATCH",
-    body: { patch: { body: { asset_id: "not-a-hash" } } },
+    body: { patch: { body: { asset_id: "not-a-hash" } }, expected_rev: 2 },
   });
   expect(badPatch.status).toBe(400);
   expect(badPatch.body.error.code).toBe("invalid");

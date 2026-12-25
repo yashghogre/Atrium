@@ -90,9 +90,13 @@ test("creates boards from templates, reorders and moves them, keeps a temporary 
   await expect(actions.getByText("Archived", { exact: true })).toBeVisible();
 });
 
-test("shows a clear error when a board move is rejected", async ({ page }) => {
+test("shows a clear error when a board move is rejected with a stale revision", async ({
+  page,
+}) => {
   const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");
+  // Keep this page offline from WebSocket events so it keeps the stale Board revision.
+  await page.routeWebSocket(/\/ws(\?|$)/, () => {});
   await page.goto(open.url.toString());
 
   const work = page.getByRole("navigation", { name: "Spaces" }).getByRole("region", {
@@ -105,7 +109,7 @@ test("shows a clear error when a board move is rejected", async ({ page }) => {
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Untitled plan" })).toBeVisible();
 
-  const listed = await ws.api<{ boards: Array<{ id: string; title: string }> }>(
+  const listed = await ws.api<{ boards: Array<{ id: string; title: string; rev: number }> }>(
     open,
     `/api/gardens/${garden.id}/boards`,
   );
@@ -113,7 +117,7 @@ test("shows a clear error when a board move is rejected", async ({ page }) => {
   if (!plan) throw new Error("Expected created plan board");
   const archived = await ws.api(open, `/api/boards/${plan.id}`, {
     method: "PATCH",
-    body: { archive: true },
+    body: { archive: true, expected_rev: plan.rev },
   });
   expect(archived.status).toBe(200);
 
@@ -122,7 +126,8 @@ test("shows a clear error when a board move is rejected", async ({ page }) => {
 
   const alert = page.getByRole("alert");
   await expect(alert).toBeVisible();
-  await expect(alert).toContainText("Archived boards stay in Archive");
+  await expect(alert).toContainText("expected rev");
+  await expect(alert).toContainText("is at rev 2");
   await alert.getByRole("button", { name: "Dismiss" }).click();
   await expect(alert).toBeHidden();
 });

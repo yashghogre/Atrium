@@ -3,6 +3,21 @@ import { randomUUID } from "node:crypto";
 import { listCards, parseCamera } from "./cards";
 import { nowMs } from "./clock";
 import { listEdges } from "./edges";
+import {
+  type Actor,
+  boardEvent,
+  captureOrders,
+  type ChangeEventData,
+  type ChangeRecord,
+  diffOrders,
+  entityItem,
+  eventForChange,
+  PERSON_ACTOR,
+  recordChange,
+  snapshotBoard,
+  snapshotCard,
+  SYSTEM_ACTOR,
+} from "./history";
 import { type GardenStore, withImmediateTransaction } from "./store";
 import { type BuiltinTemplate, getBuiltinTemplate } from "./templates";
 import type { BoardDetail, BoardSummary, BoardType, Space } from "./types";
@@ -104,7 +119,11 @@ function archiveBoardRow(db: Database, board: BoardRow, stamp: string, title = b
  * Deterministically move every active Temporary Board whose 7 days have elapsed to Archive.
  * Called on every Board access (list, open, create, update) before the operation runs.
  */
-export function expireTemporaryBoards(store: GardenStore, now = nowMs()): string[] {
+export function expireTemporaryBoards(
+  store: GardenStore,
+  now = nowMs(),
+  events?: ChangeEventData[],
+): string[] {
   const db = store.database;
   const stamp = new Date(now).toISOString();
   const due = db
@@ -117,23 +136,50 @@ export function expireTemporaryBoards(store: GardenStore, now = nowMs()): string
   if (due.length === 0) return [];
 
   return withImmediateTransaction(db, () => {
-    const moved: string[] = [];
+    const beforeOrders = captureOrders(db);
+    const moved: Array<{ id: string; before: ReturnType<typeof snapshotBoard> }> = [];
     for (const candidate of due) {
       const board = readBoardRow(db, candidate.id);
       if (!board) continue;
       if (board.status !== "active" || board.temp_until === null) continue;
       if (board.space === "map" || board.space === "inbox") continue;
       if (Date.parse(board.temp_until) > now) continue;
+      const before = snapshotBoard(db, board.id);
       archiveBoardRow(db, board, stamp);
-      moved.push(board.id);
+      moved.push({ id: board.id, before });
     }
-    return moved;
+    if (moved.length > 0) {
+      const afterOrders = captureOrders(db);
+      const items = moved.flatMap((entry) => {
+        const after = snapshotBoard(db, entry.id);
+        const item = entityItem("board", entry.id, entry.before, after);
+        return item ? [item] : [];
+      });
+      const change = recordChange(db, {
+        actor: SYSTEM_ACTOR,
+        op: "board.expire",
+        board_id: moved[0]?.id ?? null,
+        node_id: null,
+        patch: {
+          summary: `Archived ${moved.length} expired temporary board${moved.length === 1 ? "" : "s"}.`,
+          items,
+          orders: diffOrders(beforeOrders, afterOrders),
+        },
+        createdAt: stamp,
+      });
+      events?.push(eventForChange(change));
+    }
+    return moved.map((entry) => entry.id);
   });
 }
 
 /** List every Board in the Garden, sweeping expired Temporary Boards first. */
-export function listBoards(store: GardenStore, gardenId: string): BoardSummary[] {
-  expireTemporaryBoards(store, nowMs());
+export function listBoards(
+  store: GardenStore,
+  gardenId: string,
+  events?: ChangeEventData[],
+): BoardSummary[] {
+  expireTemporaryBoards(store, nowMs(), events);
   const rows = store.database
     .query<BoardRow, []>(
       `${BOARD_SELECT} ORDER BY ${SPACE_ORDER_SQL}, b.sort_order ASC, b.created_at ASC, b.id ASC`,
@@ -150,11 +196,11 @@ export function getBoard(
   store: GardenStore,
   gardenId: string,
   boardId: string,
-  options: { touch?: boolean } = {},
+  options: { touch?: boolean; events?: ChangeEventData[] } = {},
 ): BoardDetail | null {
   const db = store.database;
   const now = nowMs();
-  expireTemporaryBoards(store, now);
+  expireTemporaryBoards(store, now, options.events);
   let row = readBoardRow(db, boardId);
   if (!row) return null;
 
@@ -168,6 +214,7 @@ export function getBoard(
       ).run(tempUntil, stamp, boardId);
     });
     row = readBoardRow(db, boardId) ?? row;
+    options.events?.push(boardEvent("board.touch", boardId, row.rev, SYSTEM_ACTOR, stamp));
   }
   return {
     board: toSummary(gardenId, row),
@@ -191,7 +238,7 @@ function insertStarterCards(
   boardId: string,
   template: BuiltinTemplate,
   stamp: string,
-): void {
+): string[] {
   const insert = db.query(
     `INSERT INTO nodes (id, board_id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
                         rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at)
@@ -221,6 +268,13 @@ function insertStarterCards(
       stamp,
     );
   });
+  return ids;
+}
+
+export interface BoardCreateResult {
+  detail: BoardDetail;
+  change: ChangeRecord;
+  event: ChangeEventData;
 }
 
 /**
@@ -231,8 +285,10 @@ export function createBoard(
   store: GardenStore,
   gardenId: string,
   input: CreateBoardInput = {},
-): BoardDetail {
-  expireTemporaryBoards(store, nowMs());
+  actor: Actor = PERSON_ACTOR,
+  events?: ChangeEventData[],
+): BoardCreateResult {
+  expireTemporaryBoards(store, nowMs(), events);
 
   let template: BuiltinTemplate | null = null;
   if (input.template !== undefined) {
@@ -347,8 +403,10 @@ export function createBoard(
   const stamp = new Date(now).toISOString();
   const tempUntil = temporary ? new Date(now + TEMP_TTL_MS).toISOString() : null;
 
-  withImmediateTransaction(store.database, () => {
-    const existing = spaceBoardIds(store.database, space);
+  const { change, event } = withImmediateTransaction(store.database, () => {
+    const db = store.database;
+    const beforeOrders = captureOrders(db);
+    const existing = spaceBoardIds(db, space);
     const insertAt = order ?? existing.length;
     if (insertAt > existing.length) {
       throw new BoardError(
@@ -356,21 +414,40 @@ export function createBoard(
         `order ${insertAt} is out of range for ${space}; use 0 to ${existing.length}.`,
       );
     }
-    store.database
-      .query(
-        `INSERT INTO boards (id, space, type, title, temp_until, status, sort_order, rev, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, 1, ?, ?)`,
-      )
-      .run(boardId, space, type, title, tempUntil, insertAt, stamp, stamp);
+    db.query(
+      `INSERT INTO boards (id, space, type, title, temp_until, status, sort_order, rev, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?, 1, ?, ?)`,
+    ).run(boardId, space, type, title, tempUntil, insertAt, stamp, stamp);
     const ordered = [...existing];
     ordered.splice(insertAt, 0, boardId);
-    writeOrders(store.database, ordered);
-    if (template) insertStarterCards(store.database, boardId, template, stamp);
+    writeOrders(db, ordered);
+    const starterIds = template ? insertStarterCards(db, boardId, template, stamp) : [];
+    const items = [];
+    const boardItem = entityItem("board", boardId, null, snapshotBoard(db, boardId));
+    if (boardItem) items.push(boardItem);
+    for (const id of starterIds) {
+      const item = entityItem("card", id, null, snapshotCard(db, id));
+      if (item) items.push(item);
+    }
+    const summary = `Created ${type} board "${title}" in ${space}.`;
+    const change = recordChange(db, {
+      actor,
+      op: "board.create",
+      board_id: boardId,
+      node_id: null,
+      patch: {
+        summary,
+        items,
+        orders: diffOrders(beforeOrders, captureOrders(db)),
+      },
+      createdAt: stamp,
+    });
+    return { change, event: eventForChange(change) };
   });
 
   const detail = getBoard(store, gardenId, boardId, { touch: false });
   if (!detail) throw new BoardError("not_found", `Board ${boardId} was not found after creation.`);
-  return detail;
+  return { detail, change, event };
 }
 
 export interface UpdateBoardInput {
@@ -386,6 +463,8 @@ export interface UpdateBoardInput {
 export interface BoardUpdateResult {
   board: BoardSummary;
   summary: string;
+  change: ChangeRecord | null;
+  event: ChangeEventData | null;
 }
 
 function spaceLabel(space: Space): string {
@@ -402,6 +481,8 @@ export function updateBoard(
   gardenId: string,
   boardId: string,
   input: UpdateBoardInput = {},
+  actor: Actor = PERSON_ACTOR,
+  events?: ChangeEventData[],
 ): BoardUpdateResult {
   let newTitle: string | undefined;
   if (input.title !== undefined) {
@@ -456,17 +537,17 @@ export function updateBoard(
     }
   }
 
-  let expectedRev: number | undefined;
-  if (input.expected_rev !== undefined) {
-    if (
-      typeof input.expected_rev !== "number" ||
-      !Number.isInteger(input.expected_rev) ||
-      input.expected_rev < 1
-    ) {
-      throw new BoardError("invalid", "expected_rev must be a positive integer.");
-    }
-    expectedRev = input.expected_rev;
+  if (input.expected_rev === undefined) {
+    throw new BoardError("invalid", "expected_rev is required.");
   }
+  if (
+    typeof input.expected_rev !== "number" ||
+    !Number.isInteger(input.expected_rev) ||
+    input.expected_rev < 1
+  ) {
+    throw new BoardError("invalid", "expected_rev must be a positive integer.");
+  }
+  const expectedRev = input.expected_rev;
 
   const archiveRequested = input.archive === true;
   const keepRequested = input.keep === true;
@@ -494,13 +575,13 @@ export function updateBoard(
   }
 
   const now = nowMs();
-  expireTemporaryBoards(store, now);
+  expireTemporaryBoards(store, now, events);
 
   const result = withImmediateTransaction(store.database, () => {
     const db = store.database;
     const board = readBoardRow(db, boardId);
     if (!board) throw new BoardError("not_found", `Board ${boardId} was not found.`);
-    if (expectedRev !== undefined && expectedRev !== board.rev) {
+    if (expectedRev !== board.rev) {
       throw new BoardError(
         "stale_rev",
         `Board ${boardId} is at rev ${board.rev}; expected rev ${expectedRev}.`,
@@ -521,6 +602,35 @@ export function updateBoard(
     }
 
     const stamp = new Date(now).toISOString();
+    const beforeOrders = captureOrders(db);
+    const beforeBoard = snapshotBoard(db, boardId);
+    const finish = (
+      row: BoardRow,
+      summary: string,
+      mutated: boolean,
+    ): {
+      row: BoardRow;
+      summary: string;
+      change: ChangeRecord | null;
+      event: ChangeEventData | null;
+    } => {
+      if (!mutated) return { row, summary, change: null, event: null };
+      const afterBoard = snapshotBoard(db, boardId);
+      const boardItem = entityItem("board", boardId, beforeBoard, afterBoard);
+      const change = recordChange(db, {
+        actor,
+        op: archiveRequested ? "board.archive" : "board.update",
+        board_id: boardId,
+        node_id: null,
+        patch: {
+          summary,
+          items: boardItem ? [boardItem] : [],
+          orders: diffOrders(beforeOrders, captureOrders(db)),
+        },
+        createdAt: stamp,
+      });
+      return { row, summary, change, event: eventForChange(change) };
+    };
 
     if (board.status === "archived") {
       if (nextSpace !== undefined || order !== undefined) {
@@ -533,10 +643,7 @@ export function updateBoard(
         );
       }
       if (newTitle === undefined) {
-        return {
-          row: board,
-          summary: "Board is already archived; nothing changed.",
-        };
+        return finish(board, "Board is already archived; nothing changed.", false);
       }
       db.query("UPDATE boards SET title = ?, rev = rev + 1, updated_at = ? WHERE id = ?").run(
         newTitle,
@@ -544,14 +651,14 @@ export function updateBoard(
         board.id,
       );
       const row = readBoardRow(db, boardId) ?? board;
-      return { row, summary: `Renamed archived board to "${newTitle}".` };
+      return finish(row, `Renamed archived board to "${newTitle}".`, true);
     }
 
     if (archiveRequested) {
       const title = newTitle ?? board.title;
       archiveBoardRow(db, board, stamp, title);
       const row = readBoardRow(db, boardId) ?? board;
-      return { row, summary: `Archived board "${title}".` };
+      return finish(row, `Archived board "${title}".`, true);
     }
 
     const parts: string[] = [];
@@ -606,8 +713,13 @@ export function updateBoard(
     if (moved) writeOrders(db, spaceBoardIds(db, oldSpace));
 
     const row = readBoardRow(db, boardId) ?? board;
-    return { row, summary: parts.length > 0 ? parts.join(" ") : "Board updated." };
+    return finish(row, parts.length > 0 ? parts.join(" ") : "Board updated.", true);
   });
 
-  return { board: toSummary(gardenId, result.row), summary: result.summary };
+  return {
+    board: toSummary(gardenId, result.row),
+    summary: result.summary,
+    change: result.change,
+    event: result.event,
+  };
 }

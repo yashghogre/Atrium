@@ -11,7 +11,7 @@ export interface McpSession {
 /** Drive the real `atrium mcp` stdio entry with a real MCP client. */
 export async function connectMcp(
   workspace: TestWorkspace,
-  options: { cwd: string; extraEnv?: Record<string, string> },
+  options: { cwd: string; extraEnv?: Record<string, string>; clientName?: string },
 ): Promise<McpSession> {
   const transport = new StdioClientTransport({
     command: BUN_BIN,
@@ -20,7 +20,7 @@ export async function connectMcp(
     env: workspace.env(options.extraEnv),
     stderr: "pipe",
   });
-  const client = new Client({ name: "atrium-seam-test", version: "0.1.0" });
+  const client = new Client({ name: options.clientName ?? "atrium-seam-test", version: "0.1.0" });
   await client.connect(transport);
   return {
     client,
@@ -55,7 +55,44 @@ export interface WriteBoardResult {
   board: BoardView;
   ids: string[];
   rev: number;
+  change_rev?: number | null;
   summary: string;
+}
+
+export interface ChangeRecordView {
+  rev: number;
+  actor: string;
+  actor_kind: string;
+  op: string;
+  board_id: string | null;
+  node_id: string | null;
+  patch: {
+    summary?: string;
+    items: Array<{
+      type: string;
+      id: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+    }>;
+    orders: Array<{ space: string; before: unknown[]; after: unknown[] }>;
+  };
+  created_at: string;
+  reverted_by_rev: number | null;
+}
+
+export interface ChangesResult {
+  garden_id: string;
+  latest_rev: number;
+  changes: ChangeRecordView[];
+}
+
+export interface RevertResult {
+  ok: boolean;
+  reverted_rev: number;
+  rev: number;
+  ids: string[];
+  summary: string;
+  change: ChangeRecordView;
 }
 
 export interface ToolCallOutcome<T = unknown> {
@@ -104,7 +141,7 @@ export function callUpdateBoard(
   args: {
     board_id: string;
     patch: Record<string, unknown>;
-    expected_rev?: number;
+    expected_rev: number;
   },
 ): Promise<ToolCallOutcome<WriteBoardResult>> {
   return callTool<WriteBoardResult>(session, "update_board", args);
@@ -138,9 +175,16 @@ export function callCreateEdges(
   return callTool<CreateEdgesResult>(session, "create_edges", args);
 }
 
+export interface DeleteEdgesResult {
+  ok: boolean;
+  ids: string[];
+  rev?: number;
+  change_rev?: number;
+}
+
 export function callDeleteEdges(
   session: McpSession,
-  args: { ids: string[]; garden_id?: string },
-): Promise<ToolCallOutcome<{ ok: boolean; ids: string[] }>> {
-  return callTool<{ ok: boolean; ids: string[] }>(session, "delete_edges", args);
+  args: { edges: Array<{ id: string; expected_rev: number }>; garden_id?: string },
+): Promise<ToolCallOutcome<DeleteEdgesResult>> {
+  return callTool<DeleteEdgesResult>(session, "delete_edges", args);
 }

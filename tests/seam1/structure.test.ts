@@ -158,7 +158,7 @@ test("Frames use explicit parent membership, reject nesting and detach members w
 
   const frameReparent = await ws.api<ErrorBody>(open, `/api/cards/${frame.id}`, {
     method: "PATCH",
-    body: { patch: { parent_id: otherFrame.id } },
+    body: { patch: { parent_id: otherFrame.id }, expected_rev: 1 },
   });
   expect(frameReparent.status).toBe(400);
   expect(frameReparent.body.error.code).toBe("invalid");
@@ -190,9 +190,11 @@ test("Frames use explicit parent membership, reject nesting and detach members w
   expect(detached.status).toBe(200);
   expect(detached.body.card.parent_id).toBeNull();
 
-  const deleted = await ws.api<{ ok: boolean; id: string }>(open, `/api/cards/${frame.id}`, {
-    method: "DELETE",
-  });
+  const deleted = await ws.api<{ ok: boolean; id: string }>(
+    open,
+    `/api/cards/${frame.id}?expected_rev=1`,
+    { method: "DELETE" },
+  );
   expect(deleted.status).toBe(200);
   const detail = await boardDetail(open, map.id);
   expect(detail.cards.find((card) => card.id === frame.id)).toBeUndefined();
@@ -215,7 +217,7 @@ test("moving a Frame moves its members in one transaction, resizing does not, an
 
   const attach = await ws.api<CardResponse>(open, `/api/cards/${member.id}`, {
     method: "PATCH",
-    body: { patch: { parent_id: frame.id } },
+    body: { patch: { parent_id: frame.id }, expected_rev: 1 },
   });
   expect(attach.status).toBe(200);
   expect(attach.body.card.rev).toBe(2);
@@ -382,14 +384,14 @@ test("Portal cards validate their target Board, keep their label and persist acr
   if (!sticky) throw new Error("Expected sticky");
   const badPatch = await ws.api<ErrorBody>(open, `/api/cards/${sticky.id}`, {
     method: "PATCH",
-    body: { patch: { body: { target_board_id: target.id } } },
+    body: { patch: { body: { target_board_id: target.id } }, expected_rev: 1 },
   });
   expect(badPatch.status).toBe(400);
   expect(badPatch.body.error.code).toBe("invalid");
 
   const archived = await ws.api<{ board: BoardDto }>(open, `/api/boards/${target.id}`, {
     method: "PATCH",
-    body: { archive: true },
+    body: { archive: true, expected_rev: target.rev },
   });
   expect(archived.status).toBe(200);
   expect(archived.body.board.status).toBe("archived");
@@ -547,19 +549,28 @@ test("Card edges validate endpoints, return edges and neighbours in reads, and c
 
   const deletedSingle = await ws.api<{ ok: boolean; id: string }>(
     reopened,
-    `/api/edges/${edge.id}`,
+    `/api/edges/${edge.id}?expected_rev=1`,
     { method: "DELETE" },
   );
   expect(deletedSingle.status).toBe(200);
-  expect(deletedSingle.body).toEqual({ ok: true, id: edge.id });
+  expect(deletedSingle.body).toMatchObject({ ok: true, id: edge.id });
   expect(
-    (await ws.api<ErrorBody>(reopened, `/api/edges/${edge.id}`, { method: "DELETE" })).status,
+    (
+      await ws.api<ErrorBody>(reopened, `/api/edges/${edge.id}?expected_rev=1`, {
+        method: "DELETE",
+      })
+    ).status,
   ).toBe(404);
 
   const secondId = second.body.edges[0]?.id as string;
   const batchMissing = await ws.api<ErrorBody>(reopened, "/api/edges", {
     method: "DELETE",
-    body: { ids: [secondId, "missing-edge"] },
+    body: {
+      edges: [
+        { id: secondId, expected_rev: 1 },
+        { id: "missing-edge", expected_rev: 1 },
+      ],
+    },
   });
   expect(batchMissing.status).toBe(404);
   expect(batchMissing.body.error.code).toBe("not_found");
@@ -567,10 +578,10 @@ test("Card edges validate endpoints, return edges and neighbours in reads, and c
 
   const batchDeleted = await ws.api<{ ok: boolean; ids: string[] }>(reopened, "/api/edges", {
     method: "DELETE",
-    body: { ids: [secondId] },
+    body: { edges: [{ id: secondId, expected_rev: 1 }] },
   });
   expect(batchDeleted.status).toBe(200);
-  expect(batchDeleted.body).toEqual({ ok: true, ids: [secondId] });
+  expect(batchDeleted.body).toMatchObject({ ok: true, ids: [secondId] });
 
   const fresh = await ws.api<{ edges: EdgeDto[] }>(reopened, `/api/boards/${map.id}/edges`, {
     method: "POST",
@@ -578,9 +589,11 @@ test("Card edges validate endpoints, return edges and neighbours in reads, and c
   });
   expect(fresh.status).toBe(201);
   const incidentId = fresh.body.edges[0]?.id as string;
-  const deleteCard = await ws.api<{ ok: boolean; id: string }>(reopened, `/api/cards/${b.id}`, {
-    method: "DELETE",
-  });
+  const deleteCard = await ws.api<{ ok: boolean; id: string }>(
+    reopened,
+    `/api/cards/${b.id}?expected_rev=1`,
+    { method: "DELETE" },
+  );
   expect(deleteCard.status).toBe(200);
   const afterDelete = await boardDetail(reopened, map.id);
   expect(afterDelete.cards.find((card) => card.id === b.id)).toBeUndefined();
@@ -590,7 +603,11 @@ test("Card edges validate endpoints, return edges and neighbours in reads, and c
   expect(graphAfter.body.backlinks).toEqual([]);
   expect(graphAfter.body.neighbours).toEqual([]);
   expect(
-    (await ws.api<ErrorBody>(reopened, `/api/edges/${incidentId}`, { method: "DELETE" })).status,
+    (
+      await ws.api<ErrorBody>(reopened, `/api/edges/${incidentId}?expected_rev=1`, {
+        method: "DELETE",
+      })
+    ).status,
   ).toBe(404);
 
   const unauth = await ws.api<ErrorBody>(reopened, `/api/boards/${map.id}/edges`, {
