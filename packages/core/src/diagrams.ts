@@ -2,6 +2,13 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { boardExists, CARD_DIMENSIONS, type CardDto, CardError, getCard } from "./cards";
+import {
+  type DiagramTheme,
+  THEME_PRESETS,
+  THEME_TYPEFACES,
+  type ThemePreset,
+  type ThemeTypeface,
+} from "./diagramStyle";
 import { layoutDiagramGraph, LAYOUT_ALGORITHMS } from "./diagramLayout";
 import type { EdgeArrow, EdgeLine } from "./edges";
 import {
@@ -17,13 +24,25 @@ import {
   snapshotDiagram,
   updatedByFor,
 } from "./history";
+import { resolveIconReference } from "./icons";
 import { generateMermaid } from "./mermaid";
 
 export const NATIVE_DIAGRAM_TYPES = ["flowchart", "architecture", "freeform"] as const;
 export type DiagramType = (typeof NATIVE_DIAGRAM_TYPES)[number];
 
-export const NODE_SHAPES = ["box", "diamond", "pill"] as const;
+export const NODE_SHAPES = ["box", "diamond", "pill", "cylinder", "document", "cloud"] as const;
 export type NodeShape = (typeof NODE_SHAPES)[number];
+
+/** Node kinds: basic shapes, icon tiles, nested group containers, legends and diagram notes. */
+export const NODE_KINDS = ["shape", "icon", "group", "legend", "note"] as const;
+export type NodeKind = (typeof NODE_KINDS)[number];
+
+/** Edges may only connect shapes and icon nodes; groups, legends and notes are not connectable. */
+export const CONNECTABLE_NODE_KINDS = ["shape", "icon"] as const;
+
+export { THEME_PRESETS, THEME_TYPEFACES };
+export type { DiagramTheme, ThemePreset, ThemeTypeface } from "./diagramStyle";
+export { styleColorValue, themePresetColors } from "./diagramStyle";
 
 export const EDGE_STYLES = ["solid", "dashed"] as const;
 export const EDGE_ARROWS = ["forward", "back", "both", "none"] as const;
@@ -32,14 +51,22 @@ export type EdgeRouting = (typeof EDGE_ROUTINGS)[number];
 
 export interface DiagramNode {
   id: string;
-  /** Node kind; basic shapes are `shape` nodes. */
-  kind: "shape";
-  shape: NodeShape;
+  kind: NodeKind;
   label: string;
+  /** Shape for `shape` nodes. */
+  shape?: NodeShape;
+  /** Iconify name or `custom:<id>` for `icon` nodes. */
+  icon?: string;
+  /** Annotation content for `note` nodes (and optional body for legends). */
+  text?: string;
+  /** Legend entries for `legend` nodes. */
+  items?: string[];
   x: number;
   y: number;
   w: number;
   h: number;
+  /** Parent group id; groups may nest. */
+  parentId?: string;
   style?: Record<string, unknown>;
 }
 
@@ -51,6 +78,8 @@ export interface DiagramEdge {
   style: EdgeLine;
   arrow: EdgeArrow;
   routing: EdgeRouting;
+  /** Per-edge visual style override (color, width, ...); the `style` line stays solid/dashed. */
+  override?: Record<string, unknown>;
 }
 
 export interface DiagramGraph {
@@ -70,7 +99,7 @@ export interface DiagramDto {
   source_text: string;
   source_lang: string;
   source_hash: string;
-  theme: Record<string, unknown>;
+  theme: DiagramTheme;
   layout: { mode: "manual" };
 }
 
@@ -89,19 +118,45 @@ interface DiagramRow {
 const DIAGRAM_COLUMNS =
   "id, node_id, diagram_type, source_lang, source_text, source_hash, graph_json, theme_json, rev";
 
-/** Default basic-node sizes in logical diagram pixels. */
+/** Default node sizes in logical diagram pixels. */
 export const NODE_DEFAULTS: Record<NodeShape, { w: number; h: number }> = {
   box: { w: 140, h: 52 },
   diamond: { w: 150, h: 84 },
   pill: { w: 128, h: 46 },
+  cylinder: { w: 132, h: 68 },
+  document: { w: 140, h: 64 },
+  cloud: { w: 156, h: 76 },
+};
+
+export const NODE_KIND_DEFAULTS: Record<Exclude<NodeKind, "shape">, { w: number; h: number }> = {
+  icon: { w: 124, h: 104 },
+  group: { w: 360, h: 240 },
+  legend: { w: 220, h: 132 },
+  note: { w: 220, h: 108 },
 };
 
 const DIAGRAM_CARD_DEFAULT_TITLE = "Untitled diagram";
 
 export const ELEMENT_ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
+export function isNodeKind(value: string): value is NodeKind {
+  return (NODE_KINDS as readonly string[]).includes(value);
+}
+
+export function isNodeShape(value: string): value is NodeShape {
+  return (NODE_SHAPES as readonly string[]).includes(value);
+}
+
 function isNativeDiagramType(value: string): value is DiagramType {
   return (NATIVE_DIAGRAM_TYPES as readonly string[]).includes(value);
+}
+
+function isThemePreset(value: unknown): value is ThemePreset {
+  return typeof value === "string" && (THEME_PRESETS as readonly string[]).includes(value);
+}
+
+function isThemeTypeface(value: unknown): value is ThemeTypeface {
+  return typeof value === "string" && (THEME_TYPEFACES as readonly string[]).includes(value);
 }
 
 function hashSource(source: string): string {
@@ -125,10 +180,32 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 function storedShape(value: unknown): NodeShape {
-  if (typeof value === "string" && (NODE_SHAPES as readonly string[]).includes(value)) {
-    return value as NodeShape;
+  if (typeof value === "string" && isNodeShape(value)) {
+    return value;
   }
   return "box";
+}
+
+export function parseThemeObject(raw: Record<string, unknown>): DiagramTheme {
+  const theme: DiagramTheme = {};
+  if (isThemePreset(raw.preset)) theme.preset = raw.preset;
+  if (isThemeTypeface(raw.typeface)) theme.typeface = raw.typeface;
+  return theme;
+}
+
+export function parseStoredTheme(json: string): DiagramTheme {
+  return parseThemeObject(parseJsonObject(json));
+}
+
+function defaultsForNode(kind: NodeKind, shape: NodeShape | undefined): { w: number; h: number } {
+  if (kind === "shape") return NODE_DEFAULTS[shape ?? "box"];
+  return NODE_KIND_DEFAULTS[kind];
+}
+
+function readStoredItems(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter((item): item is string => typeof item === "string");
+  return items.length > 0 ? items : undefined;
 }
 
 /**
@@ -144,20 +221,41 @@ export function parseStoredGraph(json: string): DiagramGraph {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const node = item as Record<string, unknown>;
     if (typeof node.id !== "string" || node.id.length === 0) continue;
-    const shape = storedShape(node.shape ?? node.kind);
-    const defaults = NODE_DEFAULTS[shape];
+    let kind: NodeKind = "shape";
+    let shape: NodeShape | undefined;
+    if (typeof node.kind === "string" && isNodeKind(node.kind)) {
+      kind = node.kind;
+      shape = kind === "shape" ? storedShape(node.shape) : undefined;
+    } else if (typeof node.kind === "string" && isNodeShape(node.kind)) {
+      shape = node.kind;
+    } else if (typeof node.shape === "string" && isNodeShape(node.shape)) {
+      shape = node.shape;
+    } else if (typeof node.icon === "string") {
+      kind = "icon";
+    } else {
+      shape = storedShape(node.shape ?? node.kind);
+    }
+    const defaults = defaultsForNode(kind, shape);
     const normalized: DiagramNode = {
       id: node.id,
-      kind: "shape",
-      shape,
+      kind,
       label: typeof node.label === "string" ? node.label : "",
       x: isFiniteNumber(node.x) ? node.x : 0,
       y: isFiniteNumber(node.y) ? node.y : 0,
       w: isFiniteNumber(node.w) && node.w > 0 ? node.w : defaults.w,
       h: isFiniteNumber(node.h) && node.h > 0 ? node.h : defaults.h,
     };
+    if (kind === "shape") normalized.shape = shape ?? "box";
+    if (typeof node.icon === "string" && node.icon.length > 0) normalized.icon = node.icon;
+    if (typeof node.text === "string") normalized.text = node.text;
+    const items = readStoredItems(node.items);
+    if (items) normalized.items = items;
+    if (typeof node.parentId === "string" && node.parentId.length > 0) {
+      normalized.parentId = node.parentId;
+    }
     if (node.style && typeof node.style === "object" && !Array.isArray(node.style)) {
-      normalized.style = node.style as Record<string, unknown>;
+      const style = node.style as Record<string, unknown>;
+      if (Object.keys(style).length > 0) normalized.style = style;
     }
     nodes.push(normalized);
   }
@@ -167,7 +265,7 @@ export function parseStoredGraph(json: string): DiagramGraph {
     const edge = item as Record<string, unknown>;
     if (typeof edge.id !== "string" || typeof edge.from !== "string" || typeof edge.to !== "string")
       continue;
-    edges.push({
+    const normalized: DiagramEdge = {
       id: edge.id,
       from: edge.from,
       to: edge.to,
@@ -178,7 +276,12 @@ export function parseStoredGraph(json: string): DiagramGraph {
           ? edge.arrow
           : "forward",
       routing: edge.routing === "straight" || edge.routing === "arc" ? edge.routing : "elbow",
-    });
+    };
+    if (edge.override && typeof edge.override === "object" && !Array.isArray(edge.override)) {
+      const override = edge.override as Record<string, unknown>;
+      if (Object.keys(override).length > 0) normalized.override = override;
+    }
+    edges.push(normalized);
   }
   return { nodes, edges };
 }
@@ -187,8 +290,21 @@ const finiteSchema = z.number().finite();
 const widthSchema = finiteSchema.min(40).max(4000);
 const heightSchema = finiteSchema.min(30).max(4000);
 const labelSchema = z.string().max(500);
+const textSchema = z.string().max(4000);
+const itemsSchema = z.array(z.string().max(200)).max(50);
 const styleSchema = z.record(z.string(), z.unknown());
 const expectedRevSchema = z.number().int().min(1);
+
+const kindOrShapeValues = [...NODE_KINDS, ...NODE_SHAPES, "cyl", "doc"] as [string, ...string[]];
+const nodeShapeInputValues = [...NODE_SHAPES, "cyl", "doc"] as [string, ...string[]];
+
+/** Accept short Mermaid-style aliases (`cyl`, `doc`) as input and normalize them. */
+function normalizeShape(value: string): NodeShape | null {
+  if (isNodeShape(value)) return value;
+  if (value === "cyl") return "cylinder";
+  if (value === "doc") return "document";
+  return null;
+}
 
 function elementIdSchema() {
   return z
@@ -215,13 +331,18 @@ const createDiagramSchema = z
 const nodeAddSchema = z
   .object({
     id: elementIdSchema().optional(),
-    shape: z.enum(NODE_SHAPES).optional(),
-    kind: z.enum(NODE_SHAPES).optional(),
+    kind: z.enum(kindOrShapeValues).optional(),
+    shape: z.enum(nodeShapeInputValues).optional(),
+    icon: z.string().min(1).max(200).optional(),
     label: labelSchema.optional(),
+    text: textSchema.optional(),
+    content: textSchema.optional(),
+    items: itemsSchema.optional(),
     x: finiteSchema.optional(),
     y: finiteSchema.optional(),
     w: widthSchema.optional(),
     h: heightSchema.optional(),
+    parentId: z.string().min(1).max(64).nullable().optional(),
     style: styleSchema.optional(),
   })
   .strict();
@@ -236,13 +357,18 @@ const addNodesBodySchema = z
 const nodePatchSchema = z
   .object({
     label: labelSchema.optional(),
-    shape: z.enum(NODE_SHAPES).optional(),
-    kind: z.enum(NODE_SHAPES).optional(),
+    kind: z.enum(kindOrShapeValues).optional(),
+    shape: z.enum(nodeShapeInputValues).optional(),
+    icon: z.string().min(1).max(200).optional(),
+    text: textSchema.optional(),
+    content: textSchema.optional(),
+    items: itemsSchema.optional(),
     style: styleSchema.optional(),
     x: finiteSchema.optional(),
     y: finiteSchema.optional(),
     w: widthSchema.optional(),
     h: heightSchema.optional(),
+    parentId: z.string().min(1).max(64).nullable().optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -267,13 +393,16 @@ const updateNodesBodySchema = z
   })
   .strict();
 
+const edgeStyleInputSchema = z.union([z.enum(EDGE_STYLES), styleSchema]);
+
 const edgeAddSchema = z
   .object({
     id: elementIdSchema().optional(),
     from: z.string().min(1),
     to: z.string().min(1),
     label: labelSchema.optional(),
-    style: z.enum(EDGE_STYLES).optional(),
+    style: edgeStyleInputSchema.optional(),
+    override: styleSchema.optional(),
     arrow: z.enum(EDGE_ARROWS).optional(),
     routing: z.enum(EDGE_ROUTINGS).optional(),
   })
@@ -289,7 +418,8 @@ const connectEdgesBodySchema = z
 const edgePatchSchema = z
   .object({
     label: labelSchema.optional(),
-    style: z.enum(EDGE_STYLES).optional(),
+    style: edgeStyleInputSchema.optional(),
+    override: styleSchema.optional(),
     arrow: z.enum(EDGE_ARROWS).optional(),
     routing: z.enum(EDGE_ROUTINGS).optional(),
   })
@@ -337,6 +467,17 @@ const layoutBodySchema = z
     expected_rev: expectedRevSchema.optional(),
   })
   .strict();
+
+const themeBodySchema = z
+  .object({
+    preset: z.enum(THEME_PRESETS).optional(),
+    typeface: z.enum(THEME_TYPEFACES).optional(),
+    expected_rev: expectedRevSchema.optional(),
+  })
+  .strict()
+  .refine((value) => value.preset !== undefined || value.typeface !== undefined, {
+    message: "At least one of preset or typeface is required.",
+  });
 
 function parseOrThrow<T>(schema: z.ZodType<T>, raw: unknown, label: string): T {
   const result = schema.safeParse(raw);
@@ -404,7 +545,8 @@ function toDiagramDto(db: Database, row: DiagramRow): DiagramDto | null {
   if (!card) return null;
   const body = parseJsonObject(card.body_json);
   const graph = parseStoredGraph(row.graph_json);
-  const mermaid = generateMermaid(graph);
+  const theme = parseStoredTheme(row.theme_json);
+  const mermaid = generateMermaid(graph, theme);
   return {
     id: row.id,
     card_id: row.node_id,
@@ -417,7 +559,7 @@ function toDiagramDto(db: Database, row: DiagramRow): DiagramDto | null {
     source_text: mermaid,
     source_lang: row.source_lang,
     source_hash: hashSource(mermaid),
-    theme: parseJsonObject(row.theme_json),
+    theme,
     layout: { mode: "manual" },
   };
 }
@@ -475,15 +617,18 @@ function persistGraph(
   row: DiagramRow,
   graph: DiagramGraph,
   nextRev: number,
+  theme: DiagramTheme = parseStoredTheme(row.theme_json),
 ): DiagramRow {
-  const mermaid = generateMermaid(graph);
+  const mermaid = generateMermaid(graph, theme);
   const graphJson = JSON.stringify(graph);
+  const themeJson = JSON.stringify(theme);
   db.query(
-    "UPDATE diagrams SET graph_json = ?, source_text = ?, source_hash = ?, rev = ? WHERE id = ?",
-  ).run(graphJson, mermaid, hashSource(mermaid), nextRev, row.id);
+    "UPDATE diagrams SET graph_json = ?, theme_json = ?, source_text = ?, source_hash = ?, rev = ? WHERE id = ?",
+  ).run(graphJson, themeJson, mermaid, hashSource(mermaid), nextRev, row.id);
   return {
     ...row,
     graph_json: graphJson,
+    theme_json: themeJson,
     source_text: mermaid,
     source_hash: hashSource(mermaid),
     rev: nextRev,
@@ -515,6 +660,264 @@ function recordDiagramChange(
     createdAt: input.createdAt,
   });
   return { change, event: eventForChange(change) };
+}
+
+function validateOverrideRecord(
+  raw: Record<string, unknown>,
+  label: string,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === "line" || key === "dashed") continue;
+    if (value === null) {
+      result[key] = null;
+      continue;
+    }
+    if (typeof value === "string" || typeof value === "boolean") {
+      result[key] = value;
+      continue;
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new CardError("invalid", `${label} value for "${key}" must be a positive number.`);
+      }
+      result[key] = value;
+      continue;
+    }
+    throw new CardError(
+      "invalid",
+      `${label} value for "${key}" must be a string, number, boolean or null.`,
+    );
+  }
+  return result;
+}
+
+function mergeStyle(
+  existing: Record<string, unknown> | undefined,
+  patch: Record<string, unknown>,
+  label: string,
+): Record<string, unknown> | undefined {
+  const merged: Record<string, unknown> = { ...(existing ?? {}) };
+  const validated = validateOverrideRecord(patch, label);
+  for (const [key, value] of Object.entries(validated)) {
+    if (value === null) delete merged[key];
+    else merged[key] = value;
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+function parseEdgeStyleInput(
+  style: EdgeLine | Record<string, unknown> | undefined,
+  overrideInput: Record<string, unknown> | undefined,
+): { line?: EdgeLine; override?: Record<string, unknown> } | { error: string } {
+  let line: EdgeLine | undefined;
+  let override: Record<string, unknown> | undefined;
+  if (typeof style === "string") {
+    line = style;
+  } else if (style) {
+    const rest = validateOverrideRecord(style, "Edge style");
+    const rawLine = (style as Record<string, unknown>).line;
+    if (rawLine !== undefined) {
+      if (rawLine !== "solid" && rawLine !== "dashed") {
+        return { error: 'Edge style line must be "solid" or "dashed".' };
+      }
+      line = rawLine;
+    }
+    const rawDashed = (style as Record<string, unknown>).dashed;
+    if (rawDashed !== undefined) {
+      if (typeof rawDashed !== "boolean") {
+        return { error: "Edge style dashed must be a boolean." };
+      }
+      if (line === undefined) line = rawDashed ? "dashed" : "solid";
+    }
+    delete rest.line;
+    delete rest.dashed;
+    if (Object.keys(rest).length > 0) override = rest;
+  }
+  if (overrideInput) {
+    const extra = validateOverrideRecord(overrideInput, "Edge override");
+    override = { ...(override ?? {}), ...extra };
+  }
+  if (override && Object.keys(override).length === 0) override = undefined;
+  return { line, override };
+}
+
+function validateNodeContent(db: Database, node: DiagramNode): void {
+  if (node.kind === "shape") {
+    if (node.shape === undefined || !isNodeShape(node.shape)) {
+      node.shape = "box";
+    }
+    if (node.icon !== undefined) {
+      throw new CardError("invalid", "Shape nodes cannot carry an icon; use kind icon.");
+    }
+    if (node.text !== undefined || node.items !== undefined) {
+      throw new CardError("invalid", "text and items are only valid on note and legend nodes.");
+    }
+  } else if (node.kind === "icon") {
+    if (typeof node.icon !== "string" || node.icon.trim().length === 0) {
+      throw new CardError(
+        "invalid",
+        "Icon nodes require an icon name (for example logos:postgres).",
+      );
+    }
+    node.icon = node.icon.trim();
+    if (!resolveIconReference(db, node.icon)) {
+      throw new CardError(
+        "invalid",
+        `Icon "${node.icon}" is not a valid Iconify name or uploaded custom icon. Use search_icons.`,
+      );
+    }
+    if (node.shape !== undefined) {
+      throw new CardError("invalid", "Icon nodes cannot carry a shape.");
+    }
+    if (node.text !== undefined || node.items !== undefined) {
+      throw new CardError("invalid", "text and items are only valid on note and legend nodes.");
+    }
+  } else if (node.kind === "group") {
+    if (node.shape !== undefined || node.icon !== undefined) {
+      throw new CardError("invalid", "Group nodes cannot carry a shape or icon.");
+    }
+    if (node.text !== undefined || node.items !== undefined) {
+      throw new CardError("invalid", "text and items are only valid on note and legend nodes.");
+    }
+  } else if (node.kind === "legend") {
+    if (node.shape !== undefined || node.icon !== undefined) {
+      throw new CardError("invalid", "Legend nodes cannot carry a shape or icon.");
+    }
+    if (node.text !== undefined && typeof node.text !== "string") {
+      throw new CardError("invalid", "Legend text must be a string.");
+    }
+  } else if (node.kind === "note") {
+    if (node.shape !== undefined || node.icon !== undefined) {
+      throw new CardError("invalid", "Note nodes cannot carry a shape or icon.");
+    }
+    if (node.items !== undefined) {
+      throw new CardError("invalid", "Legend items are only valid on legend nodes.");
+    }
+  }
+}
+
+function resolveAddKind(input: { kind?: string; shape?: string; icon?: string }): {
+  kind: NodeKind;
+  shape?: NodeShape;
+} {
+  if (input.kind !== undefined && input.shape !== undefined) {
+    const shapeFromKind = normalizeShape(input.kind);
+    const shapeFromField = normalizeShape(input.shape);
+    if (shapeFromKind !== null) {
+      if (shapeFromKind !== shapeFromField) {
+        throw new CardError("invalid", "shape and kind must match when both are given.");
+      }
+      return { kind: "shape", shape: shapeFromKind };
+    }
+    if (input.kind === "shape") {
+      if (shapeFromField === null) {
+        throw new CardError("invalid", `Unsupported shape "${input.shape}".`);
+      }
+      return { kind: "shape", shape: shapeFromField };
+    }
+    throw new CardError("invalid", `shape cannot be combined with kind ${input.kind}.`);
+  }
+  if (input.kind !== undefined) {
+    const shapeFromKind = normalizeShape(input.kind);
+    if (shapeFromKind !== null) return { kind: "shape", shape: shapeFromKind };
+    if (input.kind === "shape") return { kind: "shape", shape: "box" };
+    if (isNodeKind(input.kind)) return { kind: input.kind };
+    throw new CardError("invalid", `Unsupported node kind "${input.kind}".`);
+  }
+  if (input.shape !== undefined) {
+    const shape = normalizeShape(input.shape);
+    if (shape === null) throw new CardError("invalid", `Unsupported shape "${input.shape}".`);
+    return { kind: "shape", shape };
+  }
+  if (input.icon !== undefined) return { kind: "icon" };
+  return { kind: "shape", shape: "box" };
+}
+
+function nodeLabelForErrors(node: DiagramNode): string {
+  return node.label ? `"${node.label}"` : node.id;
+}
+
+function validateParentLink(graph: DiagramGraph, node: DiagramNode): void {
+  if (node.parentId === undefined) return;
+  if (node.parentId === node.id) {
+    throw new CardError("invalid", `Node ${node.id} cannot be its own parent.`);
+  }
+  const parent = graph.nodes.find((item) => item.id === node.parentId);
+  if (!parent) {
+    throw new CardError("not_found", `Parent group ${node.parentId} was not found in the diagram.`);
+  }
+  if (parent.kind !== "group") {
+    throw new CardError(
+      "invalid",
+      `Node ${node.id} cannot be placed inside ${nodeLabelForErrors(parent)} because it is not a group.`,
+    );
+  }
+  const seen = new Set<string>([node.id]);
+  let cursor: DiagramNode | undefined = parent;
+  while (cursor) {
+    if (seen.has(cursor.id)) {
+      throw new CardError(
+        "invalid",
+        `Placing node ${node.id} inside group ${node.parentId} would create a group cycle.`,
+      );
+    }
+    seen.add(cursor.id);
+    cursor = cursor.parentId ? graph.nodes.find((item) => item.id === cursor?.parentId) : undefined;
+  }
+}
+
+function descendantIds(graph: DiagramGraph, rootId: string): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (!node.parentId) continue;
+    const list = childrenByParent.get(node.parentId) ?? [];
+    list.push(node.id);
+    childrenByParent.set(node.parentId, list);
+  }
+  const result: string[] = [];
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  const seen = new Set<string>([rootId]);
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    for (const child of childrenByParent.get(id) ?? []) stack.push(child);
+  }
+  return result;
+}
+
+function shiftDescendants(graph: DiagramGraph, groupId: string, dx: number, dy: number): void {
+  if (dx === 0 && dy === 0) return;
+  const ids = new Set(descendantIds(graph, groupId));
+  for (const node of graph.nodes) {
+    if (!ids.has(node.id)) continue;
+    node.x += dx;
+    node.y += dy;
+  }
+}
+
+function connectableNode(
+  graph: DiagramGraph,
+  nodeId: string,
+  diagramId: string,
+  role: "source" | "target",
+): DiagramNode {
+  const node = graph.nodes.find((item) => item.id === nodeId);
+  if (!node) {
+    throw new CardError(
+      "not_found",
+      `${role === "source" ? "Node" : "Target node"} ${nodeId} was not found in diagram ${diagramId}.`,
+    );
+  }
+  if (!(CONNECTABLE_NODE_KINDS as readonly string[]).includes(node.kind)) {
+    throw new CardError(
+      "invalid",
+      `Node ${nodeId} is a ${node.kind} and cannot be connected; edges connect shapes and icons only.`,
+    );
+  }
+  return node;
 }
 
 export interface CreateDiagramInput {
@@ -580,7 +983,7 @@ export function createDiagram(
       now,
     );
     const graph: DiagramGraph = { nodes: [], edges: [] };
-    const mermaid = generateMermaid(graph);
+    const mermaid = generateMermaid(graph, {});
     db.query(
       `INSERT INTO diagrams (
          id, node_id, diagram_type, source_lang, source_text, source_hash, graph_json, theme_json, rev
@@ -616,7 +1019,7 @@ export interface AddDiagramNodesResult {
   event: ChangeEventData;
 }
 
-/** Add basic nodes to a diagram in one transaction; ids are stable and Mermaid-safe. */
+/** Add shapes, icons, groups, legends or notes in one transaction; ids are stable and Mermaid-safe. */
 export function addDiagramNodes(
   db: Database,
   diagramId: string,
@@ -634,10 +1037,7 @@ export function addDiagramNodes(
     const used = collectElementIds(graph);
     const added: DiagramNode[] = [];
     for (const input of body.nodes) {
-      if (input.shape !== undefined && input.kind !== undefined && input.shape !== input.kind) {
-        throw new CardError("invalid", "shape and kind must match when both are given.");
-      }
-      const shape: NodeShape = input.shape ?? input.kind ?? "box";
+      const { kind, shape } = resolveAddKind(input);
       let id: string;
       if (input.id !== undefined) {
         if (used.has(input.id)) {
@@ -648,24 +1048,34 @@ export function addDiagramNodes(
         id = nextElementId("n", used);
       }
       used.add(id);
-      const defaults = NODE_DEFAULTS[shape];
+      const defaults = defaultsForNode(kind, shape);
       const w = input.w ?? defaults.w;
       const h = input.h ?? defaults.h;
       const position = autoPlace(graph, w);
       const node: DiagramNode = {
         id,
-        kind: "shape",
-        shape,
+        kind,
         label: input.label ?? "",
         x: input.x ?? position.x,
         y: input.y ?? position.y,
         w,
         h,
       };
-      if (input.style !== undefined) node.style = input.style;
+      if (kind === "shape") node.shape = shape ?? "box";
+      if (input.icon !== undefined) node.icon = input.icon;
+      const text = input.text ?? input.content;
+      if (text !== undefined) node.text = text;
+      if (input.items !== undefined) node.items = [...input.items];
+      if (input.parentId !== undefined && input.parentId !== null) node.parentId = input.parentId;
+      if (input.style !== undefined) {
+        const style = mergeStyle(undefined, input.style, "Node style");
+        if (style) node.style = style;
+      }
+      validateNodeContent(db, node);
       graph.nodes.push(node);
       added.push(node);
     }
+    for (const node of added) validateParentLink(graph, node);
     const before = snapshotDiagram(db, row.id);
     const updated = persistGraph(db, row, graph, row.rev + 1);
     const after = snapshotDiagram(db, row.id);
@@ -692,7 +1102,44 @@ export interface UpdateDiagramNodesResult {
   event: ChangeEventData;
 }
 
-/** Edit labels, shapes, styles, positions and sizes of existing diagram nodes. */
+function applyNodeKindPatch(node: DiagramNode, patch: { kind?: string; shape?: string }): void {
+  if (patch.kind === undefined && patch.shape === undefined) return;
+  const patchShape = patch.shape === undefined ? null : normalizeShape(patch.shape);
+  if (patch.shape !== undefined && patchShape === null) {
+    throw new CardError("invalid", `Unsupported shape "${patch.shape}".`);
+  }
+  let requestedShape: NodeShape | null = patchShape;
+  if (patch.kind !== undefined) {
+    const shapeFromKind = normalizeShape(patch.kind);
+    if (shapeFromKind !== null) {
+      if (patchShape !== null && patchShape !== shapeFromKind) {
+        throw new CardError("invalid", "shape and kind must match when both are given.");
+      }
+      requestedShape = shapeFromKind;
+    } else if (patch.kind === "shape") {
+      if (node.kind !== "shape") {
+        throw new CardError("invalid", "Node kind cannot be changed after creation.");
+      }
+    } else if (isNodeKind(patch.kind)) {
+      if (patch.shape !== undefined) {
+        throw new CardError("invalid", `shape cannot be combined with kind ${patch.kind}.`);
+      }
+      if (patch.kind !== node.kind) {
+        throw new CardError("invalid", "Node kind cannot be changed after creation.");
+      }
+    } else {
+      throw new CardError("invalid", `Unsupported node kind "${patch.kind}".`);
+    }
+  }
+  if (requestedShape !== null) {
+    if (node.kind !== "shape") {
+      throw new CardError("invalid", "shape can only be set on shape nodes.");
+    }
+    node.shape = requestedShape;
+  }
+}
+
+/** Edit labels, icons, shapes, style overrides, positions, sizes and group membership of nodes. */
 export function updateDiagramNodes(
   db: Database,
   diagramId: string,
@@ -716,17 +1163,49 @@ export function updateDiagramNodes(
         throw new CardError("not_found", `Node ${item.id} was not found in diagram ${diagramId}.`);
       }
       const patch = item.patch;
-      if (patch.shape !== undefined && patch.kind !== undefined && patch.shape !== patch.kind) {
-        throw new CardError("invalid", "shape and kind must match when both are given.");
-      }
-      const shape = patch.shape ?? patch.kind;
-      if (shape !== undefined) node.shape = shape;
+      applyNodeKindPatch(node, patch);
       if (patch.label !== undefined) node.label = patch.label;
-      if (patch.style !== undefined) node.style = { ...(node.style ?? {}), ...patch.style };
+      if (patch.icon !== undefined) {
+        if (node.kind !== "icon") {
+          throw new CardError("invalid", "icon can only be set on icon nodes.");
+        }
+        node.icon = patch.icon;
+      }
+      const text = patch.text ?? patch.content;
+      if (text !== undefined) {
+        if (node.kind !== "note" && node.kind !== "legend") {
+          throw new CardError("invalid", "text can only be set on note and legend nodes.");
+        }
+        node.text = text;
+      }
+      if (patch.items !== undefined) {
+        if (node.kind !== "legend") {
+          throw new CardError("invalid", "items can only be set on legend nodes.");
+        }
+        node.items = [...patch.items];
+      }
+      if (patch.style !== undefined) {
+        const style = mergeStyle(node.style, patch.style, "Node style");
+        if (style === undefined) delete node.style;
+        else node.style = style;
+      }
+      const nextX = patch.x !== undefined ? patch.x : node.x;
+      const nextY = patch.y !== undefined ? patch.y : node.y;
+      if (node.kind === "group" && (patch.x !== undefined || patch.y !== undefined)) {
+        const dx = nextX - node.x;
+        const dy = nextY - node.y;
+        shiftDescendants(graph, node.id, dx, dy);
+      }
       if (patch.x !== undefined) node.x = patch.x;
       if (patch.y !== undefined) node.y = patch.y;
       if (patch.w !== undefined) node.w = patch.w;
       if (patch.h !== undefined) node.h = patch.h;
+      if (patch.parentId !== undefined) {
+        if (patch.parentId === null) delete node.parentId;
+        else node.parentId = patch.parentId;
+        validateParentLink(graph, node);
+      }
+      validateNodeContent(db, node);
       updatedNodes.push(node);
     }
     const before = snapshotDiagram(db, row.id);
@@ -755,7 +1234,7 @@ export interface ConnectDiagramNodesResult {
   event: ChangeEventData;
 }
 
-/** Connect existing nodes with styled, routed, labelled edges. */
+/** Connect existing connectable nodes with styled, routed, labelled edges. */
 export function connectDiagramNodes(
   db: Database,
   diagramId: string,
@@ -770,22 +1249,16 @@ export function connectDiagramNodes(
     const card = cardInfoFor(db, row.node_id);
     if (!card) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
     const graph = parseStoredGraph(row.graph_json);
-    const nodeIds = new Set(graph.nodes.map((node) => node.id));
     const used = collectElementIds(graph);
     const added: DiagramEdge[] = [];
     for (const input of body.edges) {
       if (input.from === input.to) {
         throw new CardError("invalid", "An edge cannot connect a node to itself.");
       }
-      if (!nodeIds.has(input.from)) {
-        throw new CardError(
-          "not_found",
-          `Node ${input.from} was not found in diagram ${diagramId}.`,
-        );
-      }
-      if (!nodeIds.has(input.to)) {
-        throw new CardError("not_found", `Node ${input.to} was not found in diagram ${diagramId}.`);
-      }
+      connectableNode(graph, input.from, diagramId, "source");
+      connectableNode(graph, input.to, diagramId, "target");
+      const parsedStyle = parseEdgeStyleInput(input.style, input.override);
+      if ("error" in parsedStyle) throw new CardError("invalid", parsedStyle.error);
       let id: string;
       if (input.id !== undefined) {
         if (used.has(input.id)) {
@@ -801,10 +1274,17 @@ export function connectDiagramNodes(
         from: input.from,
         to: input.to,
         label: input.label ?? "",
-        style: input.style ?? "solid",
+        style: parsedStyle.line ?? "solid",
         arrow: input.arrow ?? "forward",
         routing: input.routing ?? "elbow",
       };
+      if (parsedStyle.override) {
+        const override: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(parsedStyle.override)) {
+          if (value !== null) override[key] = value;
+        }
+        if (Object.keys(override).length > 0) edge.override = override;
+      }
       graph.edges.push(edge);
       added.push(edge);
     }
@@ -834,7 +1314,7 @@ export interface UpdateDiagramEdgesResult {
   event: ChangeEventData;
 }
 
-/** Edit label, solid/dashed style, arrow direction and routing of diagram edges. */
+/** Edit label, solid/dashed style, style override, arrow direction and routing of diagram edges. */
 export function updateDiagramEdges(
   db: Database,
   diagramId: string,
@@ -859,7 +1339,19 @@ export function updateDiagramEdges(
       }
       const patch = item.patch;
       if (patch.label !== undefined) edge.label = patch.label;
-      if (patch.style !== undefined) edge.style = patch.style;
+      if (patch.style !== undefined || patch.override !== undefined) {
+        const parsedStyle = parseEdgeStyleInput(patch.style, patch.override);
+        if ("error" in parsedStyle) throw new CardError("invalid", parsedStyle.error);
+        if (parsedStyle.line !== undefined) edge.style = parsedStyle.line;
+        if (
+          patch.override !== undefined ||
+          (typeof patch.style === "object" && patch.style !== null)
+        ) {
+          const merged = mergeStyle(edge.override, parsedStyle.override ?? {}, "Edge override");
+          if (merged === undefined) delete edge.override;
+          else edge.override = merged;
+        }
+      }
       if (patch.arrow !== undefined) edge.arrow = patch.arrow;
       if (patch.routing !== undefined) edge.routing = patch.routing;
       updatedEdges.push(edge);
@@ -946,6 +1438,9 @@ export function deleteDiagramElements(
       };
     }
     graph.nodes = graph.nodes.filter((node) => !nodesToDelete.has(node.id));
+    for (const node of graph.nodes) {
+      if (node.parentId && nodesToDelete.has(node.parentId)) delete node.parentId;
+    }
     graph.edges = graph.edges.filter((edge) => !edgesToDelete.has(edge.id));
     const before = snapshotDiagram(db, row.id);
     const updated = persistGraph(db, row, graph, row.rev + 1);
@@ -1022,6 +1517,8 @@ export function layoutDiagram(
       if (!position) continue;
       node.x = position.x;
       node.y = position.y;
+      if (position.w !== undefined) node.w = position.w;
+      if (position.h !== undefined) node.h = position.h;
     }
     const before = snapshotDiagram(db, row.id);
     const updated = persistGraph(db, row, graph, row.rev + 1);
@@ -1045,6 +1542,54 @@ export function layoutDiagram(
       change,
       event,
     };
+  });
+}
+
+export interface SetDiagramThemeResult {
+  diagram: DiagramDto;
+  theme: DiagramTheme;
+  summary: string;
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
+/** Set the per-diagram color preset and/or typeface mood with revision checks and undo. */
+export function setDiagramTheme(
+  db: Database,
+  diagramId: string,
+  rawInput: unknown,
+  actor: Actor = PERSON_ACTOR,
+): SetDiagramThemeResult {
+  const body = parseOrThrow(themeBodySchema, rawInput, "diagram theme");
+  const now = new Date().toISOString();
+  return inTransaction(db, () => {
+    const row = loadNativeRow(db, diagramId);
+    assertExpectedRev(row, body.expected_rev);
+    const card = cardInfoFor(db, row.node_id);
+    if (!card) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
+    const graph = parseStoredGraph(row.graph_json);
+    const theme: DiagramTheme = { ...parseStoredTheme(row.theme_json) };
+    if (body.preset !== undefined) theme.preset = body.preset;
+    if (body.typeface !== undefined) theme.typeface = body.typeface;
+    const before = snapshotDiagram(db, row.id);
+    const updated = persistGraph(db, row, graph, row.rev + 1, theme);
+    const after = snapshotDiagram(db, row.id);
+    const parts: string[] = [];
+    if (theme.preset) parts.push(theme.preset);
+    if (theme.typeface) parts.push(theme.typeface);
+    const summary = `Set diagram theme to ${parts.join(" / ")}.`;
+    const { change, event } = recordDiagramChange(db, {
+      actor,
+      op: "diagrams.theme.set",
+      boardId: card.board_id,
+      cardId: row.node_id,
+      summary,
+      items: [entityItem("diagram", row.id, before, after)],
+      createdAt: now,
+    });
+    const diagram = toDiagramDto(db, updated);
+    if (!diagram) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
+    return { diagram, theme, summary, change, event };
   });
 }
 

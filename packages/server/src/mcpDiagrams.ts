@@ -99,14 +99,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Add diagram nodes",
       description:
-        'Add basic nodes to a diagram in one transaction. Each node takes { id?, shape? or kind?, label?, x?, y?, w?, h?, style? }; shape is "box", "diamond" or "pill" (default box). Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. Optionally pass expected_rev to guard against concurrent edits (mismatch fails with stale_rev).',
+        'Add diagram nodes in one transaction. Each node takes { id?, kind?, shape?, icon?, label?, text?, items?, x?, y?, w?, h?, parentId?, style? }. kind is "shape" (default), "icon", "group", "legend" or "note"; shape is "box", "diamond", "pill", "cylinder", "document" or "cloud" for shape nodes; icon nodes take an Iconify name such as "logos:postgres" or "custom:<id>" from a custom SVG upload; groups may nest through parentId and contain other nodes/groups; legends take label plus items[] (and optional text) and notes take label plus text. Edges only connect shapes and icons. Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. Optionally pass expected_rev to guard against concurrent edits (mismatch fails with stale_rev).',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
         nodes: z
           .unknown()
           .describe(
-            'Array of nodes: { id?, shape? | kind?: "box" | "diamond" | "pill", label?, x?, y?, w?, h?, style? }.',
+            'Array of nodes: { id?, kind?: "shape" | "icon" | "group" | "legend" | "note", shape?: "box" | "diamond" | "pill" | "cylinder" | "document" | "cloud", icon?, label?, text?, items?, x?, y?, w?, h?, parentId?, style? }.',
           ),
         expected_rev: z
           .number()
@@ -133,6 +133,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           ok: true,
           ids: payload.nodes.map((node) => node.id),
           nodes: payload.nodes,
+          diagram: payload.diagram,
           rev: payload.rev,
           change_rev: payload.change_rev,
           summary: `Added ${payload.nodes.length} node${payload.nodes.length === 1 ? "" : "s"} to the diagram.`,
@@ -145,14 +146,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Update diagram nodes",
       description:
-        "Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, shape?, style?, x?, y?, w?, h? }, expected_rev? } where expected_rev (per entry or top-level expected_rev) must match the loaded diagram revision or the call fails with stale_rev. Unknown node ids fail with not_found; invalid values fail with invalid.",
+        "Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, kind?, shape?, icon?, text?, items?, style?, x?, y?, w?, h?, parentId? }, expected_rev? } where expected_rev (per entry or top-level expected_rev) must match the loaded diagram revision or the call fails with stale_rev. style overrides merge key-by-key (null clears a key) and take precedence over theme presets. Moving a group (x/y) shifts every descendant node/group by the same delta; parentId re-parents into a group and rejects cycles or non-group parents. Unknown node ids fail with not_found; invalid values fail with invalid.",
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
         nodes: z
           .unknown()
           .describe(
-            "Array of updates: { id, patch: { label?, shape?, kind?, style?, x?, y?, w?, h? }, expected_rev? }.",
+            "Array of updates: { id, patch: { label?, kind?, shape?, icon?, text?, items?, style?, x?, y?, w?, h?, parentId? }, expected_rev? }.",
           ),
         expected_rev: z
           .number()
@@ -179,6 +180,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           ok: true,
           ids: payload.nodes.map((node) => node.id),
           nodes: payload.nodes,
+          diagram: payload.diagram,
           rev: payload.rev,
           change_rev: payload.change_rev,
           summary: `Updated ${payload.nodes.length} node${payload.nodes.length === 1 ? "" : "s"} in the diagram.`,
@@ -191,14 +193,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Connect diagram nodes",
       description:
-        'Connect existing diagram nodes with styled edges. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" } (defaults: solid, forward, elbow). Both endpoints must already exist in the diagram; missing endpoints fail with not_found and self-links with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. Optionally pass expected_rev.',
+        'Connect existing diagram shapes and icons (groups, legends and notes are not connectable) with styled edges. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed" | { line?, dashed?, color?, stroke?, width? }, override?: { color?, stroke?, width? }, arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" } (defaults: solid, forward, elbow). override is a per-edge style override that takes precedence over theme presets (color is a token like "teal" or a CSS color). Both endpoints must already exist in the diagram; missing endpoints fail with not_found, self-links and edges to/from non-connectable elements fail with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. Optionally pass expected_rev.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
         edges: z
           .unknown()
           .describe(
-            'Array of edges: { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" }.',
+            'Array of edges: { id?, from, to, label?, style?: "solid" | "dashed" | { line?, color?, width? }, override?: { color?, stroke?, width? }, arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" }.',
           ),
         expected_rev: z
           .number()
@@ -225,6 +227,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           ok: true,
           ids: payload.edges.map((edge) => edge.id),
           edges: payload.edges,
+          diagram: payload.diagram,
           rev: payload.rev,
           change_rev: payload.change_rev,
           summary: `Connected ${payload.edges.length} edge${payload.edges.length === 1 ? "" : "s"} in the diagram.`,
@@ -340,6 +343,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           ok: true,
           ids: payload.positions.map((position) => position.id),
           positions: payload.positions,
+          diagram: payload.diagram,
           rev: payload.rev,
           change_rev: payload.change_rev,
           summary: `Laid out ${payload.positions.length} node${payload.positions.length === 1 ? "" : "s"} with dagre.`,
@@ -352,7 +356,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Get diagram",
       description:
-        "Read a diagram by id (or Diagram Card id): typed graph nodes and edges with stable ids, generated Mermaid source, source hash, theme, layout info and revision. Nodes carry id, kind, shape (box/diamond/pill), label, x, y, w, h and optional style; edges carry id, from, to, label, style (solid/dashed), arrow (forward/back/both/none) and routing (elbow/straight/arc).",
+        "Read a diagram by id (or Diagram Card id): typed graph nodes and edges with stable ids, generated Mermaid source, source hash, theme, layout info and revision. Nodes carry id, kind (shape/icon/group/legend/note), shape (box/diamond/pill/cylinder/document/cloud for shapes), icon (Iconify name or custom:<id> for icons), label, optional text/items for notes and legends, x, y, w, h, optional parentId for nested groups, and optional style overrides. Edges carry id, from, to, label, style (solid/dashed), optional override, arrow (forward/back/both/none) and routing (elbow/straight/arc). theme carries the color preset (pastel/bold/outline) and typeface (rough/clean/mono).",
       inputSchema: {
         garden_id: z
           .string()
@@ -372,6 +376,52 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           `/api/diagrams/${encodeURIComponent(diagram_id)}`,
         );
         return payload.diagram;
+      }),
+  );
+
+  server.registerTool(
+    "set_diagram_theme",
+    {
+      title: "Set diagram theme",
+      description:
+        'Set the per-diagram style theme in one transaction. Two axes: color preset ("pastel", "bold" or "outline") and typeface/mood ("rough", "clean" or "mono"). Provide preset, typeface or both; omitted axes keep their current value. Per-element style overrides on nodes and edges take precedence over presets. Mermaid export reflects the theme with classDef/class and style/linkStyle lines. expected_rev guards against concurrent edits (mismatch fails with stale_rev); undoable through the change log.',
+      inputSchema: {
+        garden_id: gardenIdSchema,
+        diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
+        preset: z.string().optional().describe('Color preset: "pastel", "bold" or "outline".'),
+        typeface: z.string().optional().describe('Typeface/mood: "rough", "clean" or "mono".'),
+        expected_rev: z
+          .number()
+          .int()
+          .optional()
+          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+      },
+      annotations: writeAnnotations,
+    },
+    async ({ garden_id, diagram_id, preset, typeface, expected_rev }) =>
+      runTool(async () => {
+        deps.resolveGarden(garden_id);
+        const runtime = await deps.connectDaemon();
+        const payload = await deps.request<{
+          diagram: DiagramDto;
+          theme: Record<string, unknown>;
+          summary: string;
+          rev: number;
+          change_rev: number;
+        }>(runtime, "PATCH", `/api/diagrams/${encodeURIComponent(diagram_id)}/theme`, {
+          preset,
+          typeface,
+          expected_rev,
+        });
+        return {
+          ok: true,
+          ids: [payload.diagram.id],
+          rev: payload.rev,
+          change_rev: payload.change_rev,
+          theme: payload.theme,
+          diagram: payload.diagram,
+          summary: payload.summary,
+        };
       }),
   );
 }

@@ -24,7 +24,7 @@
 | `get_diagram` | `diagram_id` | Graph JSON, Mermaid source, theme and rev |
 | `get_media` | `asset_id`, `garden_id?` | Asset metadata and image content for images and GIFs |
 | `changes_since` | `rev`, `board_id?`, `garden_id?` | Changes after `rev`: actor, actor_kind, op, board_id, node_id, invertible patch, created_at, reverted_by_rev |
-| `search_icons`, `search_gifs` | query | Icon suggestions / online GIF results |
+| `search_icons`, `search_gifs` | query | Curated Iconify-style icon names plus uploaded custom icons / online GIF results |
 | `validate_board` | `board_id` | Deterministic problems |
 | `render_png` | target | PNG preview |
 | `read_skill` | `topic?` | Topic index or one topic's Markdown |
@@ -42,7 +42,9 @@
 `create_diagram`, `add_diagram_nodes`, `update_diagram_nodes`, `connect_diagram_nodes`, `delete_diagram_elements`, `apply_mermaid`, `import_mermaid`, `layout_diagram`, `set_diagram_theme`.
 
 - Native types: flowchart, architecture, freeform. Import/render-only: sequence, er, bpmn, class.
-- Graph shape: nodes `{ id, kind, label, icon?, shape?, x, y, w, h, parentId?, gifAssetId?, style? }`; edges `{ id, from, to, label?, style?, arrow?, routing?, gifAssetId? }`.
+- Graph shape: nodes `{ id, kind, label, icon?, shape?, text?, items?, x, y, w, h, parentId?, gifAssetId?, style? }`; edges `{ id, from, to, label?, style?, arrow?, routing?, gifAssetId?, override? }`.
+- Node kinds: `shape` (`box`, `diamond`, `pill`, `cylinder`, `document`, `cloud`), `icon` (Iconify name such as `logos:postgres`, or `custom:<id>` from a custom SVG upload), `group` (nested containers via `parentId`; moving a group moves descendants), `legend` (`label` + `items[]`), `note` (`label` + `text`). Only shapes and icons can be connected by edges.
+- Theme: `set_diagram_theme` sets color preset (`pastel`, `bold`, `outline`) and typeface (`rough`, `clean`, `mono`). Per-element `style`/`override` values take precedence and Mermaid export carries `classDef`/`style`/`linkStyle`.
 
 ## Card body shapes
 

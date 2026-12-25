@@ -39,20 +39,32 @@ export interface ChartData {
 }
 
 export type DiagramType = "flowchart" | "architecture" | "freeform";
-export type NodeShape = "box" | "diamond" | "pill";
+export type NodeShape = "box" | "diamond" | "pill" | "cylinder" | "document" | "cloud";
+export type DiagramNodeKind = "shape" | "icon" | "group" | "legend" | "note";
 export type DiagramEdgeLine = "solid" | "dashed";
 export type DiagramEdgeArrow = "forward" | "back" | "both" | "none";
 export type DiagramEdgeRouting = "elbow" | "straight" | "arc";
+export type DiagramThemePreset = "pastel" | "bold" | "outline";
+export type DiagramThemeTypeface = "rough" | "clean" | "mono";
+
+export interface DiagramTheme {
+  preset?: DiagramThemePreset;
+  typeface?: DiagramThemeTypeface;
+}
 
 export interface DiagramNode {
   id: string;
-  kind: "shape";
-  shape: NodeShape;
+  kind: DiagramNodeKind;
+  shape?: NodeShape;
+  icon?: string;
   label: string;
+  text?: string;
+  items?: string[];
   x: number;
   y: number;
   w: number;
   h: number;
+  parentId?: string;
   style?: Record<string, unknown>;
 }
 
@@ -64,6 +76,7 @@ export interface DiagramEdge {
   style: DiagramEdgeLine;
   arrow: DiagramEdgeArrow;
   routing: DiagramEdgeRouting;
+  override?: Record<string, unknown>;
 }
 
 export interface DiagramGraph {
@@ -83,8 +96,27 @@ export interface DiagramDto {
   source_text: string;
   source_lang: string;
   source_hash: string;
-  theme: Record<string, unknown>;
+  theme: DiagramTheme;
   layout: { mode: string };
+}
+
+export interface IconData {
+  name: string;
+  label: string;
+  body: string;
+  viewBox: string;
+  source: "iconify" | "custom";
+}
+
+export interface IconSearchResult extends IconData {
+  id?: string;
+  svg?: string;
+}
+
+export interface DiagramResponse {
+  diagram: DiagramDto;
+  garden_id?: string;
+  icon_data?: Record<string, IconData>;
 }
 
 export type CardKind =

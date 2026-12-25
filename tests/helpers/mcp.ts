@@ -261,12 +261,16 @@ export interface OutlineCardView {
 export interface DiagramNodeView {
   id: string;
   kind: string;
-  shape: string;
+  shape?: string;
+  icon?: string;
   label: string;
+  text?: string;
+  items?: string[];
   x: number;
   y: number;
   w: number;
   h: number;
+  parentId?: string;
   style?: Record<string, unknown>;
 }
 
@@ -419,6 +423,7 @@ export interface DiagramEdgeView {
   style: string;
   arrow: string;
   routing: string;
+  override?: Record<string, unknown>;
 }
 
 export interface DiagramView {
@@ -481,9 +486,37 @@ export interface DeleteDiagramElementsResult {
 export interface LayoutDiagramResult {
   ok: boolean;
   ids: string[];
-  positions: Array<{ id: string; x: number; y: number }>;
+  positions: Array<{ id: string; x: number; y: number; w?: number; h?: number }>;
   rev: number;
   change_rev: number;
+  summary: string;
+}
+
+export interface IconView {
+  name: string;
+  label: string;
+  source: string;
+  body: string;
+  viewBox: string;
+  id?: string;
+  svg?: string;
+}
+
+export interface SearchIconsResult {
+  ok: boolean;
+  query: string;
+  icons: IconView[];
+  results: IconView[];
+  count: number;
+}
+
+export interface SetDiagramThemeResult {
+  ok: boolean;
+  ids: string[];
+  rev: number;
+  change_rev: number;
+  theme: Record<string, unknown>;
+  diagram: DiagramView;
   summary: string;
 }
 
@@ -569,4 +602,24 @@ export function callGetDiagram(
   args: { diagram_id: string; garden_id?: string },
 ): Promise<ToolCallOutcome<DiagramView>> {
   return callTool<DiagramView>(session, "get_diagram", args);
+}
+
+export function callSetDiagramTheme(
+  session: McpSession,
+  args: {
+    diagram_id: string;
+    preset?: string;
+    typeface?: string;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<SetDiagramThemeResult>> {
+  return callTool<SetDiagramThemeResult>(session, "set_diagram_theme", args);
+}
+
+export function callSearchIcons(
+  session: McpSession,
+  args: { query: string; limit?: number; garden_id?: string },
+): Promise<ToolCallOutcome<SearchIconsResult>> {
+  return callTool<SearchIconsResult>(session, "search_icons", args);
 }

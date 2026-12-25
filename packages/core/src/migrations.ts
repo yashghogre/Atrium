@@ -216,6 +216,19 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX changes_board_idx ON changes(board_id, rev);
     `,
   },
+  {
+    version: 6,
+    name: "custom_icons",
+    sql: `
+      CREATE TABLE custom_icons (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        svg TEXT NOT NULL,
+        view_box TEXT NOT NULL DEFAULT '0 0 24 24',
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

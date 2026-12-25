@@ -1,5 +1,6 @@
 import {
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -12,14 +13,49 @@ import {
   type DiagramDto,
   type DiagramEdge,
   type DiagramNode,
+  type IconData,
   type NodeShape,
 } from "./api";
 import { edgeGeometry } from "./diagramGeometry";
+import {
+  fontFamilyFor,
+  isRough,
+  paletteFor,
+  parseViewBox,
+  STYLE_TOKENS,
+  styleColor,
+  wrapDiagramText,
+} from "./diagramTheme";
+import { IconPicker } from "./IconPicker";
 import { useAtrium } from "./store";
 
 interface DiagramEditorProps {
   card: Card;
 }
+
+interface DiagramGetResponse {
+  diagram: DiagramDto;
+  garden_id?: string;
+  icon_data?: Record<string, IconData>;
+}
+
+const SHAPE_BUTTONS: Array<{ shape: NodeShape; label: string }> = [
+  { shape: "box", label: "box" },
+  { shape: "diamond", label: "diamond" },
+  { shape: "pill", label: "pill" },
+  { shape: "cylinder", label: "cylinder" },
+  { shape: "document", label: "document" },
+  { shape: "cloud", label: "cloud" },
+];
+
+const SHAPE_DEFAULT_LABELS: Record<NodeShape, string> = {
+  box: "Box",
+  diamond: "Decision",
+  pill: "Start",
+  cylinder: "Database",
+  document: "Document",
+  cloud: "Cloud",
+};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -40,9 +76,114 @@ function errorText(error: unknown): string {
 }
 
 function shapeButtonLabel(shape: NodeShape): string {
-  if (shape === "diamond") return "diamond";
-  if (shape === "pill") return "pill";
-  return "box";
+  return shape;
+}
+
+const SMALL_NODE_SIZES: Record<NodeShape, { w: number; h: number }> = {
+  box: { w: 140, h: 52 },
+  diamond: { w: 150, h: 84 },
+  pill: { w: 128, h: 46 },
+  cylinder: { w: 132, h: 68 },
+  document: { w: 140, h: 64 },
+  cloud: { w: 156, h: 76 },
+};
+
+const ICON_NODE_SIZE = { w: 124, h: 104 };
+const GROUP_NODE_SIZE = { w: 360, h: 240 };
+const LEGEND_NODE_SIZE = { w: 220, h: 132 };
+const NOTE_NODE_SIZE = { w: 220, h: 108 };
+
+function findFreePosition(
+  nodes: DiagramNode[],
+  startX: number,
+  startY: number,
+  w: number,
+  h: number,
+  stepX: number,
+  stepY: number,
+  maxCols: number,
+  maxRows: number,
+): { x: number; y: number } {
+  for (let row = 0; row < maxRows; row += 1) {
+    for (let col = 0; col < maxCols; col += 1) {
+      const x = startX + col * stepX;
+      const y = startY + row * stepY;
+      const overlaps = nodes.some(
+        (node) =>
+          !(
+            x + w + 20 <= node.x ||
+            node.x + node.w + 20 <= x ||
+            y + h + 20 <= node.y ||
+            node.y + node.h + 20 <= y
+          ),
+      );
+      if (!overlaps) return { x, y };
+    }
+  }
+  const maxBottom = nodes.length > 0 ? Math.max(...nodes.map((node) => node.y + node.h)) : 0;
+  return { x: startX, y: Math.round(maxBottom + 48) };
+}
+
+function smallNodePlacement(nodes: DiagramNode[], w: number, h: number): { x: number; y: number } {
+  return findFreePosition(nodes, 40, 40, w, h, 180, 128, 3, 10);
+}
+
+function sideColumnPlacement(nodes: DiagramNode[], w: number, h: number): { x: number; y: number } {
+  return findFreePosition(nodes, 40, 40, w, h, 250, 150, 2, 12);
+}
+
+function groupPlacement(nodes: DiagramNode[]): { x: number; y: number } {
+  const bottom = nodes.length > 0 ? Math.max(...nodes.map((node) => node.y + node.h)) : 0;
+  return { x: 40, y: Math.round(Math.max(360, bottom + 48)) };
+}
+
+function nodeKindLabel(node: DiagramNode): string {
+  if (node.kind === "shape") return node.shape ?? "box";
+  return node.kind;
+}
+
+function nodeAriaLabel(node: DiagramNode): string {
+  const label = node.label || node.id;
+  return `Node ${label}, ${nodeKindLabel(node)}`;
+}
+
+function isConnectable(node: DiagramNode): boolean {
+  return node.kind === "shape" || node.kind === "icon";
+}
+
+function collectDescendantIds(graph: DiagramDto["graph"], rootId: string): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (!node.parentId) continue;
+    const list = childrenByParent.get(node.parentId) ?? [];
+    list.push(node.id);
+    childrenByParent.set(node.parentId, list);
+  }
+  const result: string[] = [];
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  const seen = new Set<string>([rootId]);
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    for (const child of childrenByParent.get(id) ?? []) stack.push(child);
+  }
+  return result;
+}
+
+function groupDepth(graph: DiagramDto["graph"], node: DiagramNode): number {
+  let depth = 0;
+  const seen = new Set<string>([node.id]);
+  let cursor = node.parentId;
+  while (cursor && !seen.has(cursor)) {
+    const parent = graph.nodes.find((item) => item.id === cursor);
+    if (parent?.kind !== "group") break;
+    depth += 1;
+    seen.add(cursor);
+    cursor = parent.parentId;
+  }
+  return depth;
 }
 
 export function DiagramEditor({ card }: DiagramEditorProps) {
@@ -58,6 +199,11 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState("");
   const [edgeLabelDraft, setEdgeLabelDraft] = useState("");
+  const [noteTextDraft, setNoteTextDraft] = useState("");
+  const [legendItemsDraft, setLegendItemsDraft] = useState("");
+  const [gardenId, setGardenId] = useState<string | null>(null);
+  const [iconData, setIconData] = useState<Record<string, IconData>>({});
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const diagramRef = useRef<DiagramDto | null>(null);
   diagramRef.current = diagram;
@@ -72,10 +218,14 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    apiGet<{ diagram: DiagramDto }>(token, `/api/diagrams/${encodeURIComponent(card.id)}`)
+    apiGet<DiagramGetResponse>(token, `/api/diagrams/${encodeURIComponent(card.id)}`)
       .then((payload) => {
         if (cancelled) return;
         setDiagram(payload.diagram);
+        if (payload.garden_id) setGardenId(payload.garden_id);
+        if (payload.icon_data && Object.keys(payload.icon_data).length > 0) {
+          setIconData((previous) => ({ ...previous, ...payload.icon_data }));
+        }
         setLoadError(null);
       })
       .catch((err) => {
@@ -97,7 +247,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     labelInputRef.current?.select();
   }, [editingNodeId]);
 
-  // Drop selections that no longer exist after a refetch, and refresh the edge label draft.
+  // Drop selections that no longer exist after a refetch, and refresh the drafts.
   useEffect(() => {
     if (!diagram) return;
     if (selectedNodeId && !diagram.graph.nodes.some((node) => node.id === selectedNodeId)) {
@@ -107,6 +257,11 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       const edge = diagram.graph.edges.find((item) => item.id === selectedEdgeId);
       if (!edge) setSelectedEdgeId(null);
       else setEdgeLabelDraft(edge.label);
+    }
+    if (selectedNodeId) {
+      const node = diagram.graph.nodes.find((item) => item.id === selectedNodeId);
+      if (node?.kind === "note") setNoteTextDraft(node.text ?? "");
+      if (node?.kind === "legend") setLegendItemsDraft((node.items ?? []).join("\n"));
     }
   }, [diagram, selectedNodeId, selectedEdgeId]);
 
@@ -128,7 +283,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     } catch (err) {
       setError(errorText(err));
       try {
-        const fresh = await apiGet<{ diagram: DiagramDto }>(
+        const fresh = await apiGet<DiagramGetResponse>(
           currentToken,
           `/api/diagrams/${encodeURIComponent(card.id)}`,
         );
@@ -160,6 +315,29 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     patchNodeLocal(id, { x, y });
   }
 
+  function previewGroupMove(
+    origins: Map<string, { x: number; y: number }>,
+    deltaX: number,
+    deltaY: number,
+  ): void {
+    setDiagram((previous) =>
+      previous
+        ? {
+            ...previous,
+            graph: {
+              ...previous.graph,
+              nodes: previous.graph.nodes.map((node) => {
+                const origin = origins.get(node.id);
+                return origin
+                  ? { ...node, x: Math.round(origin.x + deltaX), y: Math.round(origin.y + deltaY) }
+                  : node;
+              }),
+            },
+          }
+        : previous,
+    );
+  }
+
   async function patchNode(id: string, patch: Record<string, unknown>): Promise<void> {
     const current = diagramRef.current;
     if (!current) return;
@@ -178,6 +356,15 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     });
   }
 
+  async function patchTheme(patch: { preset?: string; typeface?: string }): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    await runMutation(`/api/diagrams/${encodeURIComponent(current.id)}/theme`, "PATCH", {
+      ...patch,
+      expected_rev: current.rev,
+    });
+  }
+
   async function deleteElements(ids: string[]): Promise<void> {
     const current = diagramRef.current;
     if (!current || ids.length === 0) return;
@@ -192,24 +379,123 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     }
   }
 
-  async function addNode(shape: NodeShape): Promise<void> {
+  async function addNodes(nodes: Array<Record<string, unknown>>): Promise<DiagramNode[]> {
     const current = diagramRef.current;
-    if (!current) return;
-    const base = shape === "box" ? "Box" : shape === "diamond" ? "Decision" : "Start";
-    const label = uniqueLabel(
-      base,
-      current.graph.nodes.map((node) => node.label),
-    );
+    if (!current || nodes.length === 0) return [];
     const payload = await runMutation<{ nodes: DiagramNode[] }>(
       `/api/diagrams/${encodeURIComponent(current.id)}/nodes`,
       "POST",
-      { nodes: [{ shape, label }], expected_rev: current.rev },
+      { nodes, expected_rev: current.rev },
     );
-    const created = payload?.nodes[0];
-    if (created) {
-      setSelectedNodeId(created.id);
+    const created = payload?.nodes ?? [];
+    if (created[0]) {
+      setSelectedNodeId(created[0].id);
       setSelectedEdgeId(null);
     }
+    return created;
+  }
+
+  async function addShapeNode(shape: NodeShape): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    const label = uniqueLabel(
+      SHAPE_DEFAULT_LABELS[shape],
+      current.graph.nodes.map((node) => node.label),
+    );
+    const size = SMALL_NODE_SIZES[shape];
+    const position = smallNodePlacement(current.graph.nodes, size.w, size.h);
+    await addNodes([
+      { kind: "shape", shape, label, x: position.x, y: position.y, w: size.w, h: size.h },
+    ]);
+  }
+
+  async function addGroupNode(nestedIn?: string | null): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    const label = uniqueLabel(
+      "Group",
+      current.graph.nodes.map((node) => node.label),
+    );
+    const node: Record<string, unknown> = { kind: "group", label, ...GROUP_NODE_SIZE };
+
+    if (nestedIn) {
+      const parent = current.graph.nodes.find((item) => item.id === nestedIn);
+      if (parent && parent.kind === "group") {
+        node.parentId = parent.id;
+        node.x = parent.x + Math.max(24, parent.w - 170);
+        node.y = parent.y + 40;
+        node.w = 150;
+        node.h = 120;
+      }
+    } else {
+      const position = groupPlacement(current.graph.nodes);
+      node.x = position.x;
+      node.y = position.y;
+    }
+    await addNodes([node]);
+  }
+
+  async function addLegendNode(): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    const label = uniqueLabel(
+      "Legend",
+      current.graph.nodes.map((node) => node.label),
+    );
+    const position = sideColumnPlacement(
+      current.graph.nodes,
+      LEGEND_NODE_SIZE.w,
+      LEGEND_NODE_SIZE.h,
+    );
+    await addNodes([
+      {
+        kind: "legend",
+        label,
+        items: ["Service", "Database"],
+        ...position,
+        ...LEGEND_NODE_SIZE,
+      },
+    ]);
+  }
+
+  async function addNoteNode(): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    const label = uniqueLabel(
+      "Note",
+      current.graph.nodes.map((node) => node.label),
+    );
+    const position = sideColumnPlacement(current.graph.nodes, NOTE_NODE_SIZE.w, NOTE_NODE_SIZE.h);
+    await addNodes([
+      {
+        kind: "note",
+        label,
+        text: "Write a note…",
+        ...position,
+        ...NOTE_NODE_SIZE,
+      },
+    ]);
+  }
+
+  async function addIconFromPicker(icon: IconData): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    setIconData((previous) => ({ ...previous, [icon.name]: icon }));
+    setIconPickerOpen(false);
+    const label = uniqueLabel(
+      icon.label || icon.name,
+      current.graph.nodes.map((node) => node.label),
+    );
+    const position = smallNodePlacement(current.graph.nodes, ICON_NODE_SIZE.w, ICON_NODE_SIZE.h);
+    await addNodes([
+      {
+        kind: "icon",
+        icon: icon.name,
+        label,
+        ...position,
+        ...ICON_NODE_SIZE,
+      },
+    ]);
   }
 
   async function runTidy(): Promise<void> {
@@ -232,10 +518,6 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     point.y = clientY;
     const result = point.matrixTransform(matrix.inverse());
     return { x: result.x, y: result.y };
-  }
-
-  function selectForCard(): void {
-    useAtrium.getState().selectCard(card.id);
   }
 
   function handleConnectClick(nodeId: string): void {
@@ -265,7 +547,6 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     setEditingNodeId(node.id);
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
-    selectForCard();
   }
 
   function commitNodeEdit(node: DiagramNode): void {
@@ -289,19 +570,32 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   function onNodePointerDown(event: ReactPointerEvent<SVGGElement>, node: DiagramNode): void {
     if (event.button !== 0) return;
     event.stopPropagation();
-    selectForCard();
     if (connectMode) {
       event.preventDefault();
+      if (!isConnectable(node)) {
+        setError("Only shapes and icons can be connected.");
+        return;
+      }
       handleConnectClick(node.id);
       return;
     }
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
     setEditingNodeId(null);
+    setError(null);
     const start = clientToDiagram(event.clientX, event.clientY);
     if (!start) return;
     const origin = { x: node.x, y: node.y };
-    let latest = { ...origin };
+    const graphNow = diagramRef.current?.graph;
+    const origins = new Map<string, { x: number; y: number }>();
+    if (node.kind === "group" && graphNow) {
+      origins.set(node.id, { x: node.x, y: node.y });
+      const descendantIds = new Set(collectDescendantIds(graphNow, node.id));
+      for (const item of graphNow.nodes) {
+        if (descendantIds.has(item.id)) origins.set(item.id, { x: item.x, y: item.y });
+      }
+    }
+    let latest = { x: origin.x, y: origin.y };
     let moved = false;
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
@@ -312,12 +606,16 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     const onMove = (moveEvent: PointerEvent) => {
       const point = clientToDiagram(moveEvent.clientX, moveEvent.clientY);
       if (!point) return;
-      const dx = point.x - start.x;
-      const dy = point.y - start.y;
-      if (!moved && Math.abs(dx) + Math.abs(dy) < 2) return;
+      const rawDx = point.x - start.x;
+      const rawDy = point.y - start.y;
+      if (!moved && Math.abs(rawDx) + Math.abs(rawDy) < 2) return;
       moved = true;
-      latest = { x: Math.round(origin.x + dx), y: Math.round(origin.y + dy) };
-      moveNodeLocal(node.id, latest.x, latest.y);
+      latest = { x: Math.round(origin.x + rawDx), y: Math.round(origin.y + rawDy) };
+      if (node.kind === "group") {
+        previewGroupMove(origins, latest.x - origin.x, latest.y - origin.y);
+      } else {
+        moveNodeLocal(node.id, latest.x, latest.y);
+      }
     };
     const onUp = () => {
       cleanup();
@@ -335,7 +633,6 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    selectForCard();
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
     const start = clientToDiagram(event.clientX, event.clientY);
@@ -384,9 +681,8 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     event.stopPropagation();
-    selectForCard();
     if (connectMode) {
-      handleConnectClick(node.id);
+      if (isConnectable(node)) handleConnectClick(node.id);
       return;
     }
     setSelectedNodeId(node.id);
@@ -396,7 +692,6 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   function onEdgePointerDown(event: ReactPointerEvent<SVGGElement>, edge: DiagramEdge): void {
     if (event.button !== 0) return;
     event.stopPropagation();
-    selectForCard();
     if (connectMode) return;
     setSelectedEdgeId(edge.id);
     setSelectedNodeId(null);
@@ -406,7 +701,6 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   function onSvgPointerDown(event: ReactPointerEvent<SVGSVGElement>): void {
     if (event.button !== 0) return;
     event.stopPropagation();
-    selectForCard();
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setConnectSource(null);
@@ -450,6 +744,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     return map;
   }, [graph]);
   const selectedEdge = graph?.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
+  const selectedNode = selectedNodeId ? (nodeById.get(selectedNodeId) ?? null) : null;
 
   if (!diagram || !graph) {
     return (
@@ -459,6 +754,12 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     );
   }
 
+  const theme = diagram.theme ?? {};
+  const palette = paletteFor(theme);
+  const typefaceFont = fontFamilyFor(theme);
+  const rough = isRough(theme);
+  const canNest = selectedNode?.kind === "group";
+
   let viewWidth = 640;
   let viewHeight = 400;
   for (const node of graph.nodes) {
@@ -466,6 +767,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     viewHeight = Math.max(viewHeight, node.y + node.h + 40);
   }
   const markerPrefix = `diagram-arrow-${diagram.id.replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const roughFilter = rough ? `url(#${markerPrefix}-rough)` : undefined;
   const connectHint = connectSource
     ? "Connect: pick the target node"
     : "Connect: pick the source node";
@@ -481,25 +783,527 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     void patchEdge(selectedEdge.id, { label: edgeLabelDraft });
   }
 
+  function commitLegendItems(node: DiagramNode): void {
+    const items = legendItemsDraft
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (JSON.stringify(items) === JSON.stringify(node.items ?? [])) return;
+    void patchNode(node.id, { items });
+  }
+
+  function commitNoteText(node: DiagramNode): void {
+    if (noteTextDraft === (node.text ?? "")) return;
+    void patchNode(node.id, { text: noteTextDraft });
+  }
+
+  function renderIconContent(
+    node: DiagramNode,
+    textColor: string,
+    stroke: string,
+    strokeWidth: number,
+  ) {
+    const cx = node.x + node.w / 2;
+    const size = Math.max(24, Math.min(56, node.w - 24, node.h - 44));
+    const tileX = cx - size / 2;
+    const tileY = node.y + 10;
+    const data = node.icon ? iconData[node.icon] : undefined;
+    const label = node.label || node.id;
+    const labelY = Math.min(node.y + node.h - 8, tileY + size + 16);
+    let glyph: ReactNode;
+    if (data) {
+      const vb = parseViewBox(data.viewBox);
+      const inner = size - 16;
+      const scale = Math.min(inner / vb.w, inner / vb.h);
+      const tx = tileX + 8 + (inner - vb.w * scale) / 2 - vb.x * scale;
+      const ty = tileY + 8 + (inner - vb.h * scale) / 2 - vb.y * scale;
+      glyph = (
+        <g
+          transform={`translate(${tx} ${ty}) scale(${scale})`}
+          pointerEvents="none"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: catalog and sanitized custom icon markup
+          dangerouslySetInnerHTML={{ __html: data.body }}
+        />
+      );
+    } else {
+      glyph = (
+        <text
+          x={cx}
+          y={tileY + size / 2}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={20}
+          fontWeight={700}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          ?
+        </text>
+      );
+    }
+    return (
+      <>
+        <rect
+          className="diagramIconTile"
+          x={tileX}
+          y={tileY}
+          width={size}
+          height={size}
+          rx={12}
+          fill={palette.iconTile}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          filter={roughFilter}
+        />
+        {glyph}
+        <text
+          className="diagramIconLabel"
+          x={cx}
+          y={labelY}
+          textAnchor="middle"
+          fontSize={11.5}
+          fontWeight={650}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          {label}
+        </text>
+      </>
+    );
+  }
+
+  function renderLegendContent(node: DiagramNode, textColor: string) {
+    const title = node.label || node.id;
+    const items = node.items && node.items.length > 0 ? node.items : (node.text ?? "").split("\n");
+    const maxRows = Math.max(1, Math.floor((node.h - 46) / 18));
+    return (
+      <>
+        <text
+          x={node.x + 12}
+          y={node.y + 21}
+          fontSize={12}
+          fontWeight={700}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          {title}
+        </text>
+        {items.slice(0, maxRows).map((item, index) => {
+          const rowY = node.y + 42 + index * 18;
+          const swatch = STYLE_TOKENS[index % STYLE_TOKENS.length] ?? "slate";
+          const swatchColor = styleColor(swatch) ?? "#94a3b8";
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: legend rows may repeat labels
+            <g key={`${index}-${item}`} pointerEvents="none">
+              <rect x={node.x + 12} y={rowY - 8} width={9} height={9} rx={2} fill={swatchColor} />
+              <text x={node.x + 27} y={rowY} fontSize={11} fill={textColor}>
+                {item}
+              </text>
+            </g>
+          );
+        })}
+      </>
+    );
+  }
+
+  function renderNoteContent(node: DiagramNode, textColor: string) {
+    const title = node.label;
+    const body = node.text ?? "";
+    const lineHeight = 15;
+    const titleOffset = title ? 22 : 0;
+    const maxLines = Math.max(1, Math.floor((node.h - 24 - titleOffset) / lineHeight));
+    const maxChars = Math.max(10, Math.floor((node.w - 24) / 6.1));
+    const lines = wrapDiagramText(body, maxChars, maxLines);
+    return (
+      <>
+        <path
+          className="diagramNoteFold"
+          d={`M ${node.x + node.w - 14} ${node.y} L ${node.x + node.w} ${node.y + 14} L ${node.x + node.w} ${node.y} Z`}
+          fill={palette.noteStroke}
+          opacity={0.7}
+          pointerEvents="none"
+        />
+        {title ? (
+          <text
+            x={node.x + 12}
+            y={node.y + 20}
+            fontSize={11.5}
+            fontWeight={700}
+            fill={textColor}
+            pointerEvents="none"
+          >
+            {title}
+          </text>
+        ) : null}
+        {lines.map((line, index) => (
+          <text
+            // biome-ignore lint/suspicious/noArrayIndexKey: wrapped text lines may repeat
+            key={`${index}-${line}`}
+            x={node.x + 12}
+            y={node.y + 20 + titleOffset + index * lineHeight}
+            fontSize={10.5}
+            fill={textColor}
+            pointerEvents="none"
+          >
+            {line}
+          </text>
+        ))}
+      </>
+    );
+  }
+
+  function renderNode(node: DiagramNode) {
+    const selected = selectedNodeId === node.id;
+    const source = connectSource === node.id;
+    const label = node.label || node.id;
+    const nodeFill = styleColor(node.style?.fill);
+    const nodeStroke = styleColor(node.style?.stroke);
+    const nodeText = styleColor(node.style?.text) ?? styleColor(node.style?.color);
+    let fill = palette.nodeFill;
+    let strokeBase = palette.nodeStroke;
+    let textColor = nodeText ?? palette.text;
+    if (node.kind === "group") {
+      fill = nodeFill ?? palette.groupFill;
+      strokeBase = nodeStroke ?? palette.groupStroke;
+      textColor = nodeText ?? palette.groupText;
+    } else if (node.kind === "legend") {
+      fill = nodeFill ?? palette.legendFill;
+      strokeBase = nodeStroke ?? palette.legendStroke;
+      textColor = nodeText ?? palette.legendText;
+    } else if (node.kind === "note") {
+      fill = nodeFill ?? palette.noteFill;
+      strokeBase = nodeStroke ?? palette.noteStroke;
+      textColor = nodeText ?? palette.noteText;
+    } else if (node.kind === "icon") {
+      fill = nodeFill ?? palette.nodeFill;
+      strokeBase = nodeStroke ?? palette.nodeStroke;
+      textColor = nodeText ?? (nodeFill ? "#0b1220" : palette.text);
+    } else {
+      fill = nodeFill ?? palette.nodeFill;
+      strokeBase = nodeStroke ?? palette.nodeStroke;
+      textColor = nodeText ?? (nodeFill ? "#0b1220" : palette.text);
+    }
+    const stroke = selected ? "#8ce99a" : source ? "#f0c56b" : strokeBase;
+    const strokeWidth = selected || source ? 2.5 : 1.5;
+    const cx = node.x + node.w / 2;
+    const cy = node.y + node.h / 2;
+    const isShape = node.kind === "shape";
+    const shape = node.shape ?? "box";
+    const editY =
+      node.kind === "group" ? node.y + 6 : node.kind === "icon" ? node.y + node.h - 32 : cy - 14;
+    const editX = node.x + 6;
+    const editWidth = Math.max(60, node.w - 12);
+
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: SVG node groups use the graphics button role
+      <g
+        key={node.id}
+        role="button"
+        tabIndex={0}
+        aria-label={nodeAriaLabel(node)}
+        aria-pressed={source ? true : undefined}
+        data-node-id={node.id}
+        data-node-kind={node.kind}
+        data-node-shape={isShape ? shape : undefined}
+        data-node-icon={node.kind === "icon" ? node.icon : undefined}
+        className={`diagramNode diagramNode-${node.kind}${selected ? " selected" : ""}`}
+        onPointerDown={(event) => onNodePointerDown(event, node)}
+        onDoubleClick={(event) => onNodeDoubleClick(event, node)}
+        onKeyDown={(event) => onNodeKeyDown(event, node)}
+      >
+        {node.kind === "group" ? (
+          <>
+            <rect
+              className="diagramNodeShape diagramGroupShape"
+              x={node.x}
+              y={node.y}
+              width={node.w}
+              height={node.h}
+              rx={14}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              strokeDasharray="7 5"
+              filter={roughFilter}
+            />
+            <text
+              className="diagramGroupLabel"
+              x={node.x + 12}
+              y={node.y + 21}
+              fontSize={12}
+              fontWeight={700}
+              fill={textColor}
+              pointerEvents="none"
+            >
+              {label}
+            </text>
+          </>
+        ) : node.kind === "legend" ? (
+          <>
+            <rect
+              className="diagramNodeShape diagramLegendShape"
+              x={node.x}
+              y={node.y}
+              width={node.w}
+              height={node.h}
+              rx={8}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              filter={roughFilter}
+            />
+            {renderLegendContent(node, textColor)}
+          </>
+        ) : node.kind === "note" ? (
+          <>
+            <rect
+              className="diagramNodeShape diagramNoteShape"
+              x={node.x}
+              y={node.y}
+              width={node.w}
+              height={node.h}
+              rx={6}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              filter={roughFilter}
+            />
+            {renderNoteContent(node, textColor)}
+          </>
+        ) : node.kind === "icon" ? (
+          renderIconContent(node, textColor, stroke, strokeWidth)
+        ) : (
+          (() => {
+            switch (shape) {
+              case "diamond": {
+                const d = `M ${cx} ${node.y} L ${node.x + node.w} ${cy} L ${cx} ${node.y + node.h} L ${node.x} ${cy} Z`;
+                return (
+                  <path
+                    className="diagramNodeShape"
+                    d={d}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    filter={roughFilter}
+                  />
+                );
+              }
+              case "cylinder": {
+                const ry = Math.min(14, node.h * 0.22);
+                const body = `M ${node.x} ${node.y + ry} L ${node.x} ${node.y + node.h - ry} A ${node.w / 2} ${ry} 0 0 0 ${node.x + node.w} ${node.y + node.h - ry} L ${node.x + node.w} ${node.y + ry} Z`;
+                return (
+                  <>
+                    <path
+                      className="diagramNodeShape"
+                      d={body}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      filter={roughFilter}
+                    />
+                    <ellipse
+                      className="diagramNodeShape"
+                      cx={cx}
+                      cy={node.y + ry}
+                      rx={node.w / 2}
+                      ry={ry}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      filter={roughFilter}
+                    />
+                  </>
+                );
+              }
+              case "document": {
+                const wave = Math.min(14, node.h * 0.22);
+                const bottom = node.y + node.h;
+                const d = `M ${node.x} ${node.y} L ${node.x + node.w} ${node.y} L ${node.x + node.w} ${bottom - wave} C ${node.x + node.w * 0.76} ${bottom - wave * 1.9}, ${node.x + node.w * 0.58} ${bottom + wave * 0.25}, ${node.x + node.w * 0.4} ${bottom - wave * 0.5} C ${node.x + node.w * 0.24} ${bottom - wave * 1.1}, ${node.x + node.w * 0.12} ${bottom - wave * 0.2}, ${node.x} ${bottom - wave * 0.7} Z`;
+                return (
+                  <path
+                    className="diagramNodeShape"
+                    d={d}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    filter={roughFilter}
+                  />
+                );
+              }
+              case "cloud": {
+                const d = `M ${node.x + node.w * 0.22} ${node.y + node.h * 0.84} C ${node.x + node.w * 0.06} ${node.y + node.h * 0.84}, ${node.x + node.w * 0.01} ${node.y + node.h * 0.62}, ${node.x + node.w * 0.13} ${node.y + node.h * 0.48} C ${node.x + node.w * 0.11} ${node.y + node.h * 0.27}, ${node.x + node.w * 0.32} ${node.y + node.h * 0.14}, ${node.x + node.w * 0.46} ${node.y + node.h * 0.27} C ${node.x + node.w * 0.57} ${node.y + node.h * 0.06}, ${node.x + node.w * 0.86} ${node.y + node.h * 0.12}, ${node.x + node.w * 0.86} ${node.y + node.h * 0.4} C ${node.x + node.w * 1.01} ${node.y + node.h * 0.5}, ${node.x + node.w * 0.98} ${node.y + node.h * 0.84}, ${node.x + node.w * 0.78} ${node.y + node.h * 0.84} Z`;
+                return (
+                  <path
+                    className="diagramNodeShape"
+                    d={d}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    filter={roughFilter}
+                  />
+                );
+              }
+              default:
+                return (
+                  <rect
+                    className="diagramNodeShape"
+                    x={node.x}
+                    y={node.y}
+                    width={node.w}
+                    height={node.h}
+                    rx={shape === "pill" ? Math.min(node.h / 2, node.w / 2) : 8}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    filter={roughFilter}
+                  />
+                );
+            }
+          })()
+        )}
+        {editingNodeId === node.id ? (
+          <foreignObject x={editX} y={editY} width={editWidth} height={28}>
+            <input
+              ref={labelInputRef}
+              className="diagramLabelInput"
+              aria-label="Edit node label"
+              value={labelDraft}
+              onChange={(event) => setLabelDraft(event.target.value)}
+              onPointerDown={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onBlur={() => commitNodeEdit(node)}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitNodeEdit(node);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelNodeEdit();
+                }
+              }}
+            />
+          </foreignObject>
+        ) : node.kind === "shape" ? (
+          <text
+            x={cx}
+            y={cy + (shape === "cylinder" ? 5 : shape === "document" ? 2 : 0)}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={15}
+            fill={textColor}
+            pointerEvents="none"
+          >
+            {label}
+          </text>
+        ) : null}
+        {selected && !connectMode ? (
+          // biome-ignore lint/a11y/useSemanticElements: the SVG resize handle uses the graphics button role
+          <g
+            role="button"
+            aria-label={`Resize node ${label}`}
+            data-resize-handle
+            className="diagramResizeHandle"
+            onPointerDown={(event) => onResizePointerDown(event, node)}
+          >
+            <rect
+              x={node.x + node.w - 7}
+              y={node.y + node.h - 7}
+              width={14}
+              height={14}
+              rx={3}
+              fill="#8ce99a"
+              stroke="#0e0e12"
+              strokeWidth={1.5}
+            />
+          </g>
+        ) : null}
+      </g>
+    );
+  }
+
+  const groups = graph.nodes
+    .map((node, index) => ({ node, index }))
+    .filter((entry) => entry.node.kind === "group")
+    .sort(
+      (left, right) =>
+        groupDepth(graph, left.node) - groupDepth(graph, right.node) || left.index - right.index,
+    )
+    .map((entry) => entry.node);
+  const otherNodes = graph.nodes.filter((node) => node.kind !== "group");
+
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the editor contains the card drag so only the card chrome drags it
     <div
       className={`diagramEditor${connectMode ? " connecting" : ""}`}
-      onPointerDown={(event) => event.stopPropagation()}
+      data-theme-preset={theme.preset ?? "default"}
+      data-theme-typeface={theme.typeface ?? "clean"}
+      data-rough={rough ? "true" : undefined}
+      style={{ fontFamily: typefaceFont }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        const state = useAtrium.getState();
+        if (state.selectedCardId === card.id) state.selectCard(null);
+      }}
       onDoubleClick={(event) => event.stopPropagation()}
     >
       <div className="diagramToolbar" role="toolbar" aria-label="Diagram tools">
-        {(["box", "diamond", "pill"] as const).map((shape) => (
+        {SHAPE_BUTTONS.map(({ shape }) => (
           <button
             key={shape}
             type="button"
             className="diagramTool"
             aria-label={`Add ${shapeButtonLabel(shape)}`}
-            onClick={() => void addNode(shape)}
+            onClick={() => void addShapeNode(shape)}
           >
             + {shapeButtonLabel(shape)}
           </button>
         ))}
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Add icon"
+          aria-expanded={iconPickerOpen}
+          onClick={() => setIconPickerOpen((open) => !open)}
+        >
+          + icon
+        </button>
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Add group"
+          onClick={() => void addGroupNode()}
+        >
+          + group
+        </button>
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Add nested group"
+          disabled={!canNest}
+          title={canNest ? "Add a group inside the selected group" : "Select a group first"}
+          onClick={() => {
+            if (selectedNode?.kind === "group") void addGroupNode(selectedNode.id);
+          }}
+        >
+          + nested group
+        </button>
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Add legend"
+          onClick={() => void addLegendNode()}
+        >
+          + legend
+        </button>
+        <button
+          type="button"
+          className="diagramTool"
+          aria-label="Add note"
+          onClick={() => void addNoteNode()}
+        >
+          + note
+        </button>
         <button
           type="button"
           className="diagramTool"
@@ -520,6 +1324,34 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         >
           Tidy
         </button>
+        <label className="diagramThemeField">
+          <span>Theme</span>
+          <select
+            aria-label="Color preset"
+            value={theme.preset ?? ""}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value) void patchTheme({ preset: value });
+            }}
+          >
+            <option value="">Default</option>
+            <option value="pastel">Pastel</option>
+            <option value="bold">Bold</option>
+            <option value="outline">Outline</option>
+          </select>
+        </label>
+        <label className="diagramThemeField">
+          <span>Typeface</span>
+          <select
+            aria-label="Typeface"
+            value={theme.typeface ?? "clean"}
+            onChange={(event) => void patchTheme({ typeface: event.target.value })}
+          >
+            <option value="clean">Clean</option>
+            <option value="rough">Rough</option>
+            <option value="mono">Mono</option>
+          </select>
+        </label>
         {selectedNodeId ? (
           <button
             type="button"
@@ -532,6 +1364,15 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         ) : null}
       </div>
 
+      {iconPickerOpen && token && gardenId ? (
+        <IconPicker
+          token={token}
+          gardenId={gardenId}
+          onPick={(icon) => void addIconFromPicker(icon)}
+          onClose={() => setIconPickerOpen(false)}
+        />
+      ) : null}
+
       {connectMode ? (
         <div className="diagramHint" role="status">
           {connectHint}
@@ -543,7 +1384,10 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         </div>
       ) : null}
 
-      <div className="diagramCanvas">
+      <div
+        className="diagramCanvas"
+        style={palette.canvas === "transparent" ? undefined : { background: palette.canvas }}
+      >
         <svg
           ref={svgRef}
           className="diagramSvg"
@@ -562,7 +1406,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
               markerHeight="7"
               orient="auto-start-reverse"
             >
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#9fb3c8" />
+              <path d="M 0 0 L 10 5 L 0 10 z" fill={palette.edge} />
             </marker>
             <marker
               id={`${markerPrefix}-start`}
@@ -573,9 +1417,29 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
               markerHeight="7"
               orient="auto-start-reverse"
             >
-              <path d="M 10 0 L 0 5 L 10 10 z" fill="#9fb3c8" />
+              <path d="M 10 0 L 0 5 L 10 10 z" fill={palette.edge} />
             </marker>
+            {rough ? (
+              <filter id={`${markerPrefix}-rough`} x="-5%" y="-5%" width="110%" height="110%">
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.018"
+                  numOctaves="2"
+                  seed="7"
+                  result="noise"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="noise"
+                  scale="3"
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+            ) : null}
           </defs>
+
+          {groups.map((node) => renderNode(node))}
 
           {graph.edges.map((edge) => {
             const from = nodeById.get(edge.from);
@@ -594,6 +1458,14 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             const fromLabel = from.label || from.id;
             const toLabel = to.label || to.id;
             const labelLength = edge.label.length;
+            const edgeColor =
+              styleColor(edge.override?.color) ?? styleColor(edge.override?.stroke) ?? palette.edge;
+            const edgeWidth =
+              typeof edge.override?.width === "number" && Number.isFinite(edge.override.width)
+                ? Math.max(1, edge.override.width)
+                : selected
+                  ? 2.6
+                  : 2;
             return (
               // biome-ignore lint/a11y/useSemanticElements: SVG edge groups use the graphics button role
               <g
@@ -605,6 +1477,9 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                 data-edge-routing={edge.routing}
                 data-edge-style={edge.style}
                 data-edge-arrow={edge.arrow}
+                data-edge-color={
+                  typeof edge.override?.color === "string" ? edge.override.color : undefined
+                }
                 className={`diagramEdge${selected ? " selected" : ""}`}
                 onPointerDown={(event) => onEdgePointerDown(event, edge)}
                 onKeyDown={(event) => {
@@ -628,11 +1503,12 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                   className="diagramEdgeLine"
                   d={geometry.path}
                   fill="none"
-                  stroke={selected ? "#8ce99a" : "#9fb3c8"}
-                  strokeWidth={selected ? 2.6 : 2}
+                  stroke={selected ? "#8ce99a" : edgeColor}
+                  strokeWidth={edgeWidth}
                   strokeDasharray={edge.style === "dashed" ? "7 6" : undefined}
                   markerEnd={markerEnd}
                   markerStart={markerStart}
+                  filter={roughFilter}
                   pointerEvents="none"
                 />
                 {edge.label ? (
@@ -643,7 +1519,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                       width={labelLength * 6.8 + 14}
                       height={17}
                       rx={4}
-                      fill="#101016"
+                      fill={palette.edgeLabelBg}
                       opacity={0.92}
                     />
                     <text
@@ -652,7 +1528,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                       y={geometry.label.y}
                       textAnchor="middle"
                       fontSize={11}
-                      fill="#d6d6e2"
+                      fill={palette.edgeLabelText}
                     >
                       {edge.label}
                     </text>
@@ -662,116 +1538,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             );
           })}
 
-          {graph.nodes.map((node) => {
-            const selected = selectedNodeId === node.id;
-            const source = connectSource === node.id;
-            const label = node.label || node.id;
-            const cx = node.x + node.w / 2;
-            const cy = node.y + node.h / 2;
-            const fill = "#1b2330";
-            const stroke = selected ? "#8ce99a" : source ? "#f0c56b" : "#5b6b82";
-            const strokeWidth = selected || source ? 2.5 : 1.5;
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: SVG node groups use the graphics button role
-              <g
-                key={node.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`Node ${label}, ${node.shape}`}
-                aria-pressed={source ? true : undefined}
-                data-node-id={node.id}
-                data-node-shape={node.shape}
-                className="diagramNode"
-                onPointerDown={(event) => onNodePointerDown(event, node)}
-                onDoubleClick={(event) => onNodeDoubleClick(event, node)}
-                onKeyDown={(event) => onNodeKeyDown(event, node)}
-              >
-                {node.shape === "diamond" ? (
-                  <path
-                    className="diagramNodeShape"
-                    d={`M ${cx} ${node.y} L ${node.x + node.w} ${cy} L ${cx} ${node.y + node.h} L ${node.x} ${cy} Z`}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={strokeWidth}
-                  />
-                ) : (
-                  <rect
-                    className="diagramNodeShape"
-                    x={node.x}
-                    y={node.y}
-                    width={node.w}
-                    height={node.h}
-                    rx={node.shape === "pill" ? Math.min(node.h / 2, node.w / 2) : 8}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={strokeWidth}
-                  />
-                )}
-                {editingNodeId === node.id ? (
-                  <foreignObject
-                    x={node.x + 6}
-                    y={cy - 14}
-                    width={Math.max(60, node.w - 12)}
-                    height={28}
-                  >
-                    <input
-                      ref={labelInputRef}
-                      className="diagramLabelInput"
-                      aria-label="Edit node label"
-                      value={labelDraft}
-                      onChange={(event) => setLabelDraft(event.target.value)}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                      onBlur={() => commitNodeEdit(node)}
-                      onKeyDown={(event) => {
-                        event.stopPropagation();
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          commitNodeEdit(node);
-                        } else if (event.key === "Escape") {
-                          event.preventDefault();
-                          cancelNodeEdit();
-                        }
-                      }}
-                    />
-                  </foreignObject>
-                ) : (
-                  <text
-                    x={cx}
-                    y={cy}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={15}
-                    fill="#eef2f8"
-                    pointerEvents="none"
-                  >
-                    {label}
-                  </text>
-                )}
-                {selected && !connectMode ? (
-                  // biome-ignore lint/a11y/useSemanticElements: the SVG resize handle uses the graphics button role
-                  <g
-                    role="button"
-                    aria-label={`Resize node ${label}`}
-                    data-resize-handle
-                    className="diagramResizeHandle"
-                    onPointerDown={(event) => onResizePointerDown(event, node)}
-                  >
-                    <rect
-                      x={node.x + node.w - 7}
-                      y={node.y + node.h - 7}
-                      width={14}
-                      height={14}
-                      rx={3}
-                      fill="#8ce99a"
-                      stroke="#0e0e12"
-                      strokeWidth={1.5}
-                    />
-                  </g>
-                ) : null}
-              </g>
-            );
-          })}
+          {otherNodes.map((node) => renderNode(node))}
         </svg>
       </div>
 
@@ -832,6 +1599,27 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
               <option value="arc">Arc</option>
             </select>
           </label>
+          <label className="diagramField">
+            <span>Color</span>
+            <select
+              aria-label="Edge color"
+              value={
+                typeof selectedEdge.override?.color === "string" ? selectedEdge.override.color : ""
+              }
+              onChange={(event) =>
+                void patchEdge(selectedEdge.id, {
+                  override: { color: event.target.value || null },
+                })
+              }
+            >
+              <option value="">Default</option>
+              {STYLE_TOKENS.map((token) => (
+                <option key={token} value={token}>
+                  {token.charAt(0).toUpperCase() + token.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             className="diagramDanger"
@@ -839,6 +1627,60 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             onClick={() => void deleteElements([selectedEdge.id])}
           >
             Delete edge
+          </button>
+        </fieldset>
+      ) : selectedNode ? (
+        <fieldset className="diagramEdgeEditor" aria-label="Node editor">
+          <label className="diagramField">
+            <span>Fill</span>
+            <select
+              aria-label="Node fill"
+              value={typeof selectedNode.style?.fill === "string" ? selectedNode.style.fill : ""}
+              onChange={(event) =>
+                void patchNode(selectedNode.id, {
+                  style: { fill: event.target.value || null },
+                })
+              }
+            >
+              <option value="">Default</option>
+              {STYLE_TOKENS.map((token) => (
+                <option key={token} value={token}>
+                  {token.charAt(0).toUpperCase() + token.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedNode.kind === "legend" ? (
+            <label className="diagramField diagramFieldWide">
+              <span>Items</span>
+              <textarea
+                aria-label="Legend items"
+                rows={2}
+                value={legendItemsDraft}
+                onChange={(event) => setLegendItemsDraft(event.target.value)}
+                onBlur={() => commitLegendItems(selectedNode)}
+              />
+            </label>
+          ) : null}
+          {selectedNode.kind === "note" ? (
+            <label className="diagramField diagramFieldWide">
+              <span>Text</span>
+              <textarea
+                aria-label="Note text"
+                rows={2}
+                value={noteTextDraft}
+                onChange={(event) => setNoteTextDraft(event.target.value)}
+                onBlur={() => commitNoteText(selectedNode)}
+              />
+            </label>
+          ) : null}
+          <button
+            type="button"
+            className="diagramDanger"
+            aria-label="Delete node inline"
+            onClick={() => void deleteElements([selectedNode.id])}
+          >
+            Delete node
           </button>
         </fieldset>
       ) : null}

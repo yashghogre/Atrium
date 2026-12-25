@@ -3197,3 +3197,158 @@ button {
 .card-diagram .diagramEditor .diagramEdgeEditor .diagramField input {
   width: 104px;
 }
+
+.diagramTool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.diagramTool:disabled:hover {
+  border-color: #2e3a4f;
+  color: #cfd8e6;
+}
+
+.diagramThemeField {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9px;
+  color: #8a8a9c;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: editor control styled beside the diagram toolbar */
+.card-diagram .diagramEditor .diagramThemeField select {
+  border: 1px solid #2e3a4f;
+  border-radius: 6px;
+  background: #141a24;
+  color: #eef2f8;
+  font-size: 10px;
+  padding: 2px 4px;
+  text-transform: none;
+}
+
+.iconPicker {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 232px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #2e3a4f;
+  border-radius: 10px;
+  background: #10151d;
+}
+
+.iconPickerHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iconPickerSearch {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #2e3a4f;
+  border-radius: 6px;
+  background: #141a24;
+  color: #eef2f8;
+  font-size: 11px;
+  padding: 4px 6px;
+}
+
+.iconPickerResults {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.iconOption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid #263246;
+  border-radius: 8px;
+  background: #151c27;
+  color: #dbe4f0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.iconOption:hover,
+.iconOption:focus-visible {
+  border-color: #8ce99a;
+}
+
+.iconOptionPreview {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: #0c1118;
+}
+
+.iconOptionMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.iconOptionLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iconOptionName {
+  font-size: 8.5px;
+  color: #8a8a9c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iconPickerEmpty {
+  font-size: 10px;
+  color: #8a8a9c;
+}
+
+.iconUpload {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #cfd8e6;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: picker upload control styled beside the diagram editor rules */
+.iconUpload input {
+  max-width: 180px;
+  font-size: 9.5px;
+}
+
+.card-diagram .diagramEditor .diagramEdgeEditor .diagramField textarea {
+  width: 160px;
+  border: 1px solid #2e3a4f;
+  border-radius: 6px;
+  background: #141a24;
+  color: #eef2f8;
+  font-size: 11px;
+  padding: 3px 5px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.diagramNode-group {
+  cursor: move;
+}
