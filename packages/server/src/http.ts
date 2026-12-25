@@ -15,6 +15,7 @@ import {
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 
 export interface WsData {
@@ -235,6 +236,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   }
   const cardResponse = await handleCardRoute(ctx, request, url);
   if (cardResponse) return cardResponse;
+  const assetResponse = await handleAssetRoute(ctx, request, url);
+  if (assetResponse) return assetResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

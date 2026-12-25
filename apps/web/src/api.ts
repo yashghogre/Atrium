@@ -23,6 +23,8 @@ export interface Board {
   updated_at: string;
 }
 
+export type MediaCardKind = "image" | "gif" | "video" | "file/pdf";
+
 export type CardKind =
   | "sticky"
   | "note"
@@ -33,12 +35,29 @@ export type CardKind =
   | "heading"
   | "code"
   | "table"
-  | "frame";
+  | "frame"
+  | MediaCardKind;
 
 export type CardStatus = "todo" | "in progress" | "blocked" | "done";
 
 export interface CardBody {
   text: string;
+  asset_id?: string;
+  filename?: string;
+}
+
+export interface AssetMeta {
+  id: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  alt: string | null;
+  transcript: string | null;
+  filename: string | null;
+  source: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface Card {
@@ -140,4 +159,37 @@ export async function apiRequest<T>(
 
 export function apiGet<T>(token: string, path: string): Promise<T> {
   return apiRequest<T>(token, path);
+}
+
+async function throwApiError(response: Response): Promise<never> {
+  const payload = (await response.json().catch(() => null)) as {
+    error?: { code?: string; message?: string };
+  } | null;
+  throw new ApiError(
+    payload?.error?.code ?? "internal",
+    payload?.error?.message ?? `Request failed (${response.status})`,
+  );
+}
+
+/** Upload file bytes to a Garden's Asset store (content-addressed and deduplicated). */
+export async function uploadAsset(token: string, gardenId: string, file: File): Promise<AssetMeta> {
+  const params = new URLSearchParams();
+  if (file.name) params.set("filename", file.name);
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (file.type) headers["content-type"] = file.type;
+  const query = params.toString();
+  const response = await fetch(
+    `/api/gardens/${encodeURIComponent(gardenId)}/assets${query ? `?${query}` : ""}`,
+    { method: "POST", headers, body: file },
+  );
+  if (!response.ok) await throwApiError(response);
+  const payload = (await response.json()) as { asset: AssetMeta };
+  return payload.asset;
+}
+
+/** Fetch Asset bytes with the daemon token so the UI can show them through blob URLs. */
+export async function apiBlob(token: string, path: string): Promise<Blob> {
+  const response = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+  if (!response.ok) await throwApiError(response);
+  return response.blob();
 }

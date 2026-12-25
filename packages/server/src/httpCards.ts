@@ -15,6 +15,7 @@ import {
   updateCards,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
+import { prepareCardCreateInputs } from "./mediaInput";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -58,6 +59,17 @@ function registeredStores(ctx: DaemonContext): GardenStore[] {
 function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenStore | null {
   for (const store of registeredStores(ctx)) {
     if (boardExists(store.database, boardId)) return store;
+  }
+  return null;
+}
+
+function findGardenForBoard(
+  ctx: DaemonContext,
+  boardId: string,
+): { store: GardenStore; garden: GardenRecord } | null {
+  for (const garden of listGardens()) {
+    const store = storeForGarden(ctx, garden);
+    if (store && boardExists(store.database, boardId)) return { store, garden };
   }
   return null;
 }
@@ -107,9 +119,14 @@ export async function handleCardRoute(
       }
       if (method === "POST") {
         const body = await readJsonObject(request);
-        const store = findStoreForBoard(ctx, boardId);
-        if (!store) throw new CardError("not_found", `Board ${boardId} was not found.`);
-        const cards = createCards(store.database, boardId, body.cards);
+        const match = findGardenForBoard(ctx, boardId);
+        if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
+        const prepared = prepareCardCreateInputs(
+          match.store.database,
+          match.garden.path,
+          body.cards,
+        );
+        const cards = createCards(match.store.database, boardId, prepared);
         return json({ cards }, 201);
       }
       return jsonError(405, "method_not_allowed", "Method not allowed.");

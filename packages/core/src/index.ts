@@ -1,3 +1,4 @@
+export * from "./assets";
 export * from "./boards";
 export * from "./cardProperties";
 export * from "./cards";

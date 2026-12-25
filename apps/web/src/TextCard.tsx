@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card } from "./api";
-import { kindMeta } from "./cardKinds";
+import { isMediaKind, kindMeta } from "./cardKinds";
 import { cardAccent } from "./cardStyle";
+import { MediaBody } from "./MediaCard";
 import { STATUS_LABELS } from "./status";
 import { useAtrium } from "./store";
 
@@ -67,6 +68,7 @@ function CardText({ kind, text }: { kind: Card["kind"]; text: string }) {
 export function TextCard({ card }: { card: Card }) {
   const meta = kindMeta(card.kind);
   const accent = cardAccent(card.style);
+  const media = isMediaKind(card.kind);
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text);
@@ -89,7 +91,7 @@ export function TextCard({ card }: { card: Card }) {
   }, [editing]);
 
   function beginEdit(): void {
-    if (editingRef.current) return;
+    if (media || editingRef.current) return;
     editingRef.current = true;
     setDraft(card.body.text);
     setEditing(true);
@@ -128,7 +130,9 @@ export function TextCard({ card }: { card: Card }) {
   function onPointerDown(event: React.PointerEvent<HTMLElement>): void {
     if (event.button !== 0) return;
     const target = event.target as Element;
-    if (target.closest("textarea, input, button, [data-card-control]")) return;
+    if (target.closest("textarea, input, button, video, audio, iframe, a, [data-card-control]")) {
+      return;
+    }
     event.stopPropagation();
     const store = useAtrium.getState();
     const wasSelected = store.selectedCardId === card.id;
@@ -164,7 +168,7 @@ export function TextCard({ card }: { card: Card }) {
         if (latest) {
           void useAtrium.getState().saveCardPatch(card.id, { x: latest.x, y: latest.y });
         }
-      } else if (wasSelected && !wasEditing) {
+      } else if (wasSelected && !wasEditing && !media) {
         beginEdit();
       }
     };
@@ -176,6 +180,7 @@ export function TextCard({ card }: { card: Card }) {
   }
 
   function onDoubleClick(event: React.MouseEvent<HTMLElement>): void {
+    if (media) return;
     const target = event.target as Element;
     if (target.closest("textarea, input, button")) return;
     event.stopPropagation();
@@ -263,10 +268,12 @@ export function TextCard({ card }: { card: Card }) {
     window.addEventListener("pointercancel", onUp);
   }
 
+  const labelText = media ? card.body.text || card.body.filename || "" : card.body.text;
+
   return (
     <article
       ref={rootRef}
-      className={`card card-${card.kind}`}
+      className={`card card-${card.kind.replace("/", "-")}`}
       style={{
         left: card.x,
         top: card.y,
@@ -276,7 +283,7 @@ export function TextCard({ card }: { card: Card }) {
         zIndex: selected ? 10000 : card.z,
         borderColor: accent.color ?? undefined,
       }}
-      aria-label={`${meta.label} card${card.body.text ? `: ${card.body.text}` : ""}`}
+      aria-label={`${meta.label} card${labelText ? `: ${labelText}` : ""}`}
       data-card-id={card.id}
       data-accent={accent.id === "default" ? undefined : accent.id}
       data-selected={selected ? "true" : undefined}
@@ -285,7 +292,9 @@ export function TextCard({ card }: { card: Card }) {
     >
       {meta.kind !== "heading" ? <div className="cardKicker">{meta.label}</div> : null}
       <div className="cardBody">
-        {editing ? (
+        {media ? (
+          <MediaBody card={card} />
+        ) : editing ? (
           <textarea
             ref={editorRef}
             className="cardEditor"

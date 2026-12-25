@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Camera, CardKind } from "./api";
-import { CARD_KINDS, kindMeta } from "./cardKinds";
+import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
 import { FrameCard } from "./FrameCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
@@ -31,9 +31,14 @@ export function BoardCanvas() {
   const camera = useAtrium((state) => state.camera);
   const cardError = useAtrium((state) => state.cardError);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ingestRef = useRef<
+    (files: File[], pointer?: { clientX: number; clientY: number }) => Promise<void>
+  >(async () => {});
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
   const boardId = activeBoard?.id ?? "";
@@ -132,6 +137,28 @@ export function BoardCanvas() {
   }, []);
 
   useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, [contenteditable='true']")) return;
+      if (!useAtrium.getState().activeBoard) return;
+      const transfer = event.clipboardData;
+      if (!transfer) return;
+      const files: File[] = [];
+      for (const item of Array.from(transfer.items ?? [])) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+      if (files.length === 0) files.push(...Array.from(transfer.files ?? []));
+      if (files.length === 0) return;
+      event.preventDefault();
+      void ingestRef.current(files);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing =
@@ -202,40 +229,90 @@ export function BoardCanvas() {
     window.addEventListener("pointercancel", onUp);
   }
 
-  function createAtViewport(kind: CardKind): void {
-    const board = useAtrium.getState().activeBoard;
-    if (!board) return;
-    const meta = kindMeta(kind);
+  function placeCard(
+    width: number,
+    height: number,
+    pointer?: { clientX: number; clientY: number },
+  ): { x: number; y: number } {
     const rect = canvasRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? window.innerWidth;
-    const height = rect?.height ?? window.innerHeight;
+    const areaWidth = rect?.width ?? window.innerWidth;
+    const areaHeight = rect?.height ?? window.innerHeight;
     const cam = cameraRef.current;
-    const centerX = (width / 2 - cam.x) / cam.z;
-    const centerY = (height / 2 - cam.y) / cam.z;
-    const existing = useAtrium.getState().cards;
-    const x = Math.round(centerX - meta.defaultW / 2);
-    let y = Math.round(centerY - meta.defaultH / 2);
+    const centerX =
+      pointer && rect
+        ? (pointer.clientX - rect.left - cam.x) / cam.z
+        : (areaWidth / 2 - cam.x) / cam.z;
+    const centerY =
+      pointer && rect
+        ? (pointer.clientY - rect.top - cam.y) / cam.z
+        : (areaHeight / 2 - cam.y) / cam.z;
+    const x = Math.round(centerX - width / 2);
+    let y = Math.round(centerY - height / 2);
     // Never drop a new card on top of an existing one: stack below the card it would cover.
+    const existing = useAtrium.getState().cards;
     for (let attempt = 0; attempt < 24; attempt += 1) {
       const hit = existing.find(
         (card) =>
           x < card.x + card.w + 16 &&
-          x + meta.defaultW + 16 > card.x &&
+          x + width + 16 > card.x &&
           y < card.y + card.h + 16 &&
-          y + meta.defaultH + 16 > card.y,
+          y + height + 16 > card.y,
       );
       if (!hit) break;
       y = Math.round(hit.y + hit.h + 24);
     }
+    return { x, y };
+  }
+
+  function createAtViewport(kind: CardKind): void {
+    const board = useAtrium.getState().activeBoard;
+    if (!board) return;
+    const meta = kindMeta(kind);
+    const position = placeCard(meta.defaultW, meta.defaultH);
     setMenuOpen(false);
     void useAtrium.getState().createCard({
       kind,
       body: { text: meta.defaultText },
-      x,
-      y,
+      x: position.x,
+      y: position.y,
       w: meta.defaultW,
       h: meta.defaultH,
     });
+  }
+
+  async function ingestFiles(
+    files: File[],
+    pointer?: { clientX: number; clientY: number },
+  ): Promise<void> {
+    if (!useAtrium.getState().activeBoard || files.length === 0) return;
+    setMenuOpen(false);
+    for (const file of files) {
+      const kind = mediaKindForFile(file);
+      const meta = kindMeta(kind);
+      const position = placeCard(meta.defaultW, meta.defaultH, pointer);
+      await useAtrium.getState().createMediaFromFile(file, position.x, position.y);
+    }
+  }
+  ingestRef.current = ingestFiles;
+
+  function onDragOver(event: React.DragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    setDragActive(true);
+  }
+
+  function onDragLeave(event: React.DragEvent<HTMLDivElement>): void {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setDragActive(false);
+  }
+
+  function onDrop(event: React.DragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    setDragActive(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    void ingestFiles(files, { clientX: event.clientX, clientY: event.clientY });
   }
 
   if (!activeBoard) return null;
@@ -243,7 +320,15 @@ export function BoardCanvas() {
   const zoomPercent = `${Math.round(camera.z * 100)}%`;
 
   return (
-    <div className="canvas" ref={canvasRef} onPointerDown={onCanvasPointerDown}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: the whole board canvas is a pan and file drop surface
+    <div
+      className="canvas"
+      ref={canvasRef}
+      onPointerDown={onCanvasPointerDown}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {cards.length === 0 ? (
         <section className="emptyState" aria-label={`${activeBoard.title} board`}>
           <h2>This board is empty</h2>
@@ -270,6 +355,25 @@ export function BoardCanvas() {
           {cardError}
         </div>
       ) : null}
+
+      {dragActive ? (
+        <div className="dropOverlay" aria-hidden="true">
+          <span>Drop files to add media cards</span>
+        </div>
+      ) : null}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="mediaFileInput"
+        aria-label="Upload media files"
+        multiple
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          void ingestFiles(files);
+        }}
+      />
 
       <div className="dock" role="toolbar" aria-label="Board tools">
         <button
@@ -300,6 +404,21 @@ export function BoardCanvas() {
               </span>
             </button>
           ))}
+          <button
+            type="button"
+            role="menuitem"
+            className="insertItem"
+            aria-label="Upload media"
+            onClick={() => {
+              setMenuOpen(false);
+              fileInputRef.current?.click();
+            }}
+          >
+            <span className="insertName">Upload media</span>
+            <span className="insertHint" aria-hidden="true">
+              Image, GIF, video, PDF or file
+            </span>
+          </button>
         </div>
       ) : null}
 

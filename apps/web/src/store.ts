@@ -6,12 +6,15 @@ import {
   type BoardDetailResponse,
   type Camera,
   type Card,
+  type CardBody,
   type CardKind,
   type CardPatch,
   DEFAULT_CAMERA,
   type Garden,
   type TemplateSummary,
+  uploadAsset,
 } from "./api";
+import { kindMeta, mediaKindForFile } from "./cardKinds";
 
 const TOKEN_KEY = "atrium.token";
 
@@ -26,7 +29,7 @@ export interface BoardPatch {
 
 interface CreateCardInput {
   kind: CardKind;
-  body: { text: string };
+  body: CardBody;
   x: number;
   y: number;
   w: number;
@@ -56,6 +59,7 @@ interface AtriumState {
   clearActionError: () => void;
   selectCard: (cardId: string | null) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
+  createMediaFromFile: (file: File, x: number, y: number) => Promise<Card | null>;
   patchCardLocal: (
     cardId: string,
     patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "rot">>,
@@ -353,6 +357,28 @@ export const useAtrium = create<AtriumState>((set, get) => {
         return created;
       } catch (error) {
         reportCardError(`Couldn't create the card: ${errorMessage(error)}`);
+        return null;
+      }
+    },
+
+    createMediaFromFile: async (file, x, y) => {
+      const { token, gardenId, activeBoard } = get();
+      if (!token || !gardenId || !activeBoard) return null;
+      try {
+        const asset = await uploadAsset(token, gardenId, file);
+        const kind = mediaKindForFile(file);
+        const meta = kindMeta(kind);
+        const filename = file.name || asset.filename || undefined;
+        return await get().createCard({
+          kind,
+          body: { text: "", asset_id: asset.id, ...(filename ? { filename } : {}) },
+          x,
+          y,
+          w: meta.defaultW,
+          h: meta.defaultH,
+        });
+      } catch (error) {
+        reportCardError(`Couldn't add the media: ${errorMessage(error)}`);
         return null;
       }
     },
