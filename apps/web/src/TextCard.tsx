@@ -5,6 +5,7 @@ import { cardAccent } from "./cardStyle";
 import { ChartSvg } from "./ChartCard";
 import { chartDataFromBody, chartTypeLabel } from "./charts";
 import { ConflictBanner } from "./ConflictBanner";
+import { DiagramEditor } from "./DiagramEditor";
 import { findFrameForCard } from "./frameGeometry";
 import { MediaBody } from "./MediaCard";
 import { STATUS_LABELS } from "./status";
@@ -75,7 +76,8 @@ export function TextCard({ card }: { card: Card }) {
   const media = isMediaKind(card.kind);
   const chart = card.kind === "chart";
   const chartData = chart ? chartDataFromBody(card.body) : null;
-  const locked = media || chart;
+  const diagram = card.kind === "diagram";
+  const locked = media || chart || diagram;
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text ?? "");
@@ -387,7 +389,9 @@ export function TextCard({ card }: { card: Card }) {
     >
       {meta.kind !== "heading" ? <div className="cardKicker">{meta.label}</div> : null}
       <div className="cardBody">
-        {media ? (
+        {diagram ? (
+          <DiagramEditor card={card} />
+        ) : media ? (
           <MediaBody card={card} />
         ) : chartData ? (
           <ChartSvg data={chartData} />

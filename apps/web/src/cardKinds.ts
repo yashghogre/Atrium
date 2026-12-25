@@ -160,6 +160,16 @@ export const CARD_KINDS: CardKindMeta[] = [
     minW: 180,
     minH: 90,
   },
+  {
+    kind: "diagram",
+    label: "Diagram",
+    hint: "Flowchart, architecture or freeform",
+    defaultW: 640,
+    defaultH: 420,
+    defaultText: "",
+    minW: 320,
+    minH: 240,
+  },
 ];
 
 const FRAME_META: CardKindMeta = {

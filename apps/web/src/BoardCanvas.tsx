@@ -293,6 +293,10 @@ export function BoardCanvas() {
     const position = placeCard(meta.defaultW, meta.defaultH);
     setMenuOpen(false);
     setPortalPickerOpen(false);
+    if (kind === "diagram") {
+      void useAtrium.getState().createDiagramCard({ x: position.x, y: position.y });
+      return;
+    }
     void useAtrium.getState().createCard({
       kind,
       body: kind === "chart" ? cloneChartData(DEFAULT_CHART_DATA) : { text: meta.defaultText },

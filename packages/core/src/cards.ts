@@ -26,9 +26,11 @@ import {
   recordChange,
   type RowSnapshot,
   snapshotCard,
+  snapshotDiagram,
   snapshotEdge,
   updatedByFor,
 } from "./history";
+import type { DiagramType } from "./diagrams";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -56,11 +58,15 @@ export const EXTRA_CARD_KINDS = ["frame", "portal"] as const;
 /** Chart Cards hold inline bar, line or pie data in their body. */
 export const CHART_CARD_KIND = "chart" as const;
 
+/** Diagram Cards pair a `diagrams` row with a native typed graph. */
+export const DIAGRAM_CARD_KIND = "diagram" as const;
+
 export const CARD_KINDS = [
   ...TEXT_CARD_KINDS,
   ...MEDIA_CARD_KINDS,
   ...EXTRA_CARD_KINDS,
   CHART_CARD_KIND,
+  DIAGRAM_CARD_KIND,
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
@@ -88,6 +94,7 @@ export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   "file/pdf": { w: 300, h: 180 },
   frame: { w: 420, h: 300 },
   portal: { w: 280, h: 120 },
+  diagram: { w: 640, h: 420 },
 };
 
 export interface CardBody {
@@ -103,6 +110,8 @@ export interface CardBody {
   chartType?: ChartType;
   columns?: [string, string];
   rows?: ChartRow[];
+  /** Native diagram type for Diagram Cards (the graph itself lives in the diagrams table). */
+  diagram_type?: DiagramType;
 }
 
 export interface CardBodyInput {
@@ -424,6 +433,10 @@ export function toCardDto(row: CardRow): CardDto {
     cardBody.target_board_id =
       typeof body.target_board_id === "string" ? body.target_board_id : null;
   }
+  if (kind === DIAGRAM_CARD_KIND) {
+    cardBody.diagram_type =
+      typeof body.diagram_type === "string" ? (body.diagram_type as DiagramType) : "flowchart";
+  }
   return {
     id: row.id,
     board_id: row.board_id,
@@ -726,6 +739,18 @@ export function updateCards(
         } else {
           body = existing.body;
         }
+      } else if (row.kind === DIAGRAM_CARD_KIND) {
+        if (patchBodyInput?.target_board_id !== undefined) {
+          throw new CardError("invalid", "Only Portal cards can set target_board_id.");
+        }
+        const patchBody =
+          patchBodyInput !== undefined
+            ? parseOrThrow(cardBodyPatchSchema, patchBodyInput, "body")
+            : undefined;
+        body = {
+          text: patchBody?.text ?? existing.body.text,
+          diagram_type: existing.body.diagram_type,
+        };
       } else {
         if (patchBodyInput?.target_board_id !== undefined) {
           throw new CardError("invalid", "Only Portal cards can set target_board_id.");
@@ -839,7 +864,7 @@ export function deleteCard(
     }
     const before = snapshotCard(db, cardId);
     const items: Array<{
-      type: "card" | "edge";
+      type: "card" | "edge" | "diagram";
       id: string;
       before: RowSnapshot | null;
       after: RowSnapshot | null;
@@ -878,6 +903,16 @@ export function deleteCard(
     }
     if (incidentEdges.length > 0) {
       db.query("DELETE FROM edges WHERE from_id = ? OR to_id = ?").run(cardId, cardId);
+    }
+    // Diagram rows cascade with their Card; snapshot them so undo can restore the graph.
+    const diagramRow = db
+      .query<{ id: string }, [string]>("SELECT id FROM diagrams WHERE node_id = ?")
+      .get(cardId);
+    if (diagramRow) {
+      const diagramBefore = snapshotDiagram(db, diagramRow.id);
+      if (diagramBefore) {
+        items.push({ type: "diagram", id: diagramRow.id, before: diagramBefore, after: null });
+      }
     }
     db.query("DELETE FROM nodes WHERE id = ?").run(cardId);
     const change = recordChange(db, {

@@ -20,6 +20,7 @@ import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 import { handleChangeRoute } from "./httpChanges";
+import { handleDiagramRoute } from "./httpDiagrams";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
 import { handleSearchRoute } from "./httpSearch";
@@ -283,6 +284,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (assetResponse) return assetResponse;
   const edgeResponse = await handleEdgeRoute(ctx, request, url);
   if (edgeResponse) return edgeResponse;
+  const diagramResponse = await handleDiagramRoute(ctx, request, url);
+  if (diagramResponse) return diagramResponse;
   const gifResponse = await handleGifRoute(ctx, request, url);
   if (gifResponse) return gifResponse;
   const templateResponse = await handleTemplateRoute(ctx, request, url);
