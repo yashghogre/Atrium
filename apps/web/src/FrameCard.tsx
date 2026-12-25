@@ -8,7 +8,7 @@ import { useAtrium } from "./store";
  */
 export function FrameCard({ card }: { card: Card }) {
   const cards = useAtrium((state) => state.cards);
-  const title = card.body.text.trim() || "Untitled frame";
+  const title = (card.body.text ?? "").trim() || "Untitled frame";
   const columnStatus = statusForColumnTitle(title);
   const count = columnStatus
     ? cards.filter((item) => item.status === columnStatus).length

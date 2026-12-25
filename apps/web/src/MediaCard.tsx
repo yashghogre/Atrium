@@ -67,7 +67,7 @@ function LoadingOrError({ loading, error }: { loading: boolean; error: boolean }
 export function MediaBody({ card }: { card: Card }) {
   const { url, mime, loading, error } = useAssetObjectUrl(card.body.asset_id);
   const filename = card.body.filename ?? "";
-  const caption = card.body.text;
+  const caption = card.body.text ?? "";
 
   if (card.kind === "file/pdf") {
     const displayName = filename || "File";

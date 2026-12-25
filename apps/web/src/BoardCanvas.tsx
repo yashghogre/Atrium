@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Camera, CardKind } from "./api";
 import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
+import { cloneChartData, DEFAULT_CHART_DATA } from "./charts";
 import { FrameCard } from "./FrameCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
@@ -272,7 +273,7 @@ export function BoardCanvas() {
     setMenuOpen(false);
     void useAtrium.getState().createCard({
       kind,
-      body: { text: meta.defaultText },
+      body: kind === "chart" ? cloneChartData(DEFAULT_CHART_DATA) : { text: meta.defaultText },
       x: position.x,
       y: position.y,
       w: meta.defaultW,

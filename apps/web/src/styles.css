@@ -1665,3 +1665,153 @@ button {
   font-weight: 650;
   pointer-events: none;
 }
+
+/* ---------- chart cards ---------- */
+.card-chart {
+  background: #121820;
+  border-color: #263247;
+  color: #d9e6e8;
+}
+
+.card-chart .cardKicker {
+  color: #8fb7e8;
+  opacity: 1;
+}
+
+.card-chart .cardBody {
+  overflow: hidden;
+}
+
+.chartFigure {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chartSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+/* ---------- inspector: chart data editor ---------- */
+.chartFields {
+  gap: 7px;
+}
+
+.chartRows {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.chartRows th {
+  padding: 0 3px 4px;
+  text-align: left;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chartRows th:first-child,
+.chartRows td:first-child {
+  width: 42%;
+}
+
+.chartRows th:nth-child(2),
+.chartRows td:nth-child(2) {
+  width: 42%;
+}
+
+.chartRows th:last-child,
+.chartRows td:last-child {
+  width: 16%;
+}
+
+.chartFields .chartRows td {
+  padding: 2px 2px;
+  vertical-align: middle;
+}
+
+.chartFields .chartRows input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border-soft);
+  background: #101016;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chartRows input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.chartRemoveRow {
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #5a2b33;
+  background: #2a1a1d;
+  color: #f6d5da;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.chartRemoveRow:hover {
+  border-color: #8a3b47;
+  background: #352025;
+}
+
+.chartRowActions {
+  display: flex;
+}
+
+.chartAddRow {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px dashed #3a3a4a;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.chartAddRow:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+
+.chartAddRow:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chartValidation {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #6b2f38;
+  background: #2a1418;
+  color: #ffd9de;
+  font-size: 10.5px;
+  line-height: 1.35;
+}

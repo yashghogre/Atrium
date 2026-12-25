@@ -25,6 +25,19 @@ export interface Board {
 
 export type MediaCardKind = "image" | "gif" | "video" | "file/pdf";
 
+export type ChartType = "bar" | "line" | "pie";
+
+export interface ChartRow {
+  label: string;
+  value: number;
+}
+
+export interface ChartData {
+  chartType: ChartType;
+  columns: [string, string];
+  rows: ChartRow[];
+}
+
 export type CardKind =
   | "sticky"
   | "note"
@@ -36,14 +49,18 @@ export type CardKind =
   | "code"
   | "table"
   | "frame"
+  | "chart"
   | MediaCardKind;
 
 export type CardStatus = "todo" | "in progress" | "blocked" | "done";
 
 export interface CardBody {
-  text: string;
+  text?: string;
   asset_id?: string;
   filename?: string;
+  chartType?: ChartType;
+  columns?: [string, string];
+  rows?: ChartRow[];
 }
 
 export interface AssetMeta {

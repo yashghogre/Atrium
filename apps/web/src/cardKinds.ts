@@ -122,6 +122,16 @@ export const CARD_KINDS: CardKindMeta[] = [
     minW: 180,
     minH: 110,
   },
+  {
+    kind: "chart",
+    label: "Chart",
+    hint: "Bar, line or pie chart",
+    defaultW: 360,
+    defaultH: 260,
+    defaultText: "",
+    minW: 220,
+    minH: 160,
+  },
 ];
 
 const FRAME_META: CardKindMeta = {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Card, CardPatch, CardStatus } from "./api";
 import { kindMeta } from "./cardKinds";
 import { CARD_ACCENTS, cardAccent } from "./cardStyle";
+import { ChartFields } from "./ChartEditor";
 import { CARD_STATUSES, STATUS_LABELS } from "./status";
 import { useAtrium } from "./store";
 
@@ -172,7 +173,7 @@ function FrameField({ card, frames }: { card: Card; frames: Card[] }) {
         <option value="">No frame</option>
         {frames.map((frame) => (
           <option key={frame.id} value={frame.id}>
-            {frame.body.text.trim() || "Untitled frame"}
+            {(frame.body.text ?? "").trim() || "Untitled frame"}
           </option>
         ))}
       </select>
@@ -276,6 +277,7 @@ function InspectorPanel({ card, frames }: { card: Card; frames: Card[] }) {
         </button>
       </header>
       <div className="inspectorBody">
+        {card.kind === "chart" ? <ChartFields card={card} /> : null}
         <StatusField card={card} />
         <TagsField card={card} />
         <fieldset className="inspectorGroup">

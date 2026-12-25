@@ -9,6 +9,13 @@ import {
   verifiedCommitSchema,
 } from "./cardProperties";
 import { ASSET_ID_RE, readAssetMeta } from "./assets";
+import {
+  type ChartData,
+  type ChartRow,
+  type ChartType,
+  chartDataSchema,
+  DEFAULT_CHART_DATA,
+} from "./charts";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -30,14 +37,21 @@ export const FRAME_CARD_KIND = "frame" as const;
 export const MEDIA_CARD_KINDS = ["image", "gif", "video", "file/pdf"] as const;
 export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
 
-export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS] as const;
-export type CardKind = TextCardKind | MediaCardKind | typeof FRAME_CARD_KIND;
+/** Chart Cards hold inline bar, line or pie data in their body. */
+export const CHART_CARD_KIND = "chart" as const;
+
+export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS, CHART_CARD_KIND] as const;
+export type CardKind =
+  TextCardKind | MediaCardKind | typeof FRAME_CARD_KIND | typeof CHART_CARD_KIND;
 
 export function isMediaCardKind(kind: string): kind is MediaCardKind {
   return (MEDIA_CARD_KINDS as readonly string[]).includes(kind);
 }
 
-export const CARD_DIMENSIONS: Record<TextCardKind | MediaCardKind, { w: number; h: number }> = {
+export const CARD_DIMENSIONS: Record<
+  TextCardKind | MediaCardKind | typeof CHART_CARD_KIND,
+  { w: number; h: number }
+> = {
   sticky: { w: 240, h: 170 },
   note: { w: 270, h: 180 },
   question: { w: 260, h: 160 },
@@ -47,6 +61,7 @@ export const CARD_DIMENSIONS: Record<TextCardKind | MediaCardKind, { w: number; 
   heading: { w: 340, h: 90 },
   code: { w: 340, h: 200 },
   table: { w: 360, h: 200 },
+  chart: { w: 360, h: 260 },
   image: { w: 320, h: 240 },
   gif: { w: 320, h: 240 },
   video: { w: 360, h: 240 },
@@ -54,11 +69,16 @@ export const CARD_DIMENSIONS: Record<TextCardKind | MediaCardKind, { w: number; 
 };
 
 export interface CardBody {
-  text: string;
+  /** Text Cards and media captions. Chart Cards omit text and carry chart fields instead. */
+  text?: string;
   /** SHA-256 Asset id for media Cards. */
   asset_id?: string;
   /** Original file name for media Cards. */
   filename?: string;
+  /** Inline Chart data: chartType, columns and rows live directly on the body. */
+  chartType?: ChartType;
+  columns?: [string, string];
+  rows?: ChartRow[];
 }
 
 export type CardStyle = Record<string, unknown>;
@@ -210,11 +230,25 @@ const mediaCardCreateSchema = z
   })
   .strict();
 
-const cardCreateSchema = z.union([textCardCreateSchema, mediaCardCreateSchema]);
+const chartCardCreateSchema = z
+  .object({
+    kind: z.literal(CHART_CARD_KIND),
+    body: chartDataSchema,
+    ...geometryFields,
+    ...propertyFields,
+  })
+  .strict();
+
+const cardCreateSchema = z.union([
+  textCardCreateSchema,
+  mediaCardCreateSchema,
+  chartCardCreateSchema,
+]);
 
 const cardPatchSchema = z
   .object({
-    body: z.union([textBodySchema, mediaBodyPatchSchema]).optional(),
+    // Each Card kind validates its own body shape once the stored kind is known.
+    body: z.unknown().optional(),
     ...geometryFields,
     ...propertyFields,
   })
@@ -304,10 +338,23 @@ const NODE_COLUMNS = `id, board_id, kind, x, y, w, h, rot, z, parent_id, body_js
 export function toCardDto(row: CardRow): CardDto {
   const body = parseJsonObject(row.body_json);
   const kind = row.kind as CardKind;
-  const cardBody: CardBody = { text: typeof body.text === "string" ? body.text : "" };
-  if (isMediaCardKind(kind)) {
-    if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
-    if (typeof body.filename === "string") cardBody.filename = body.filename;
+  let cardBody: CardBody;
+  if (kind === CHART_CARD_KIND) {
+    const parsed = chartDataSchema.safeParse(body);
+    const chart: ChartData = parsed.success
+      ? parsed.data
+      : {
+          chartType: DEFAULT_CHART_DATA.chartType,
+          columns: [...DEFAULT_CHART_DATA.columns],
+          rows: DEFAULT_CHART_DATA.rows.map((item) => ({ ...item })),
+        };
+    cardBody = { chartType: chart.chartType, columns: chart.columns, rows: chart.rows };
+  } else {
+    cardBody = { text: typeof body.text === "string" ? body.text : "" };
+    if (isMediaCardKind(kind)) {
+      if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
+      if (typeof body.filename === "string") cardBody.filename = body.filename;
+    }
   }
   return {
     id: row.id,
@@ -426,7 +473,10 @@ export function createCards(
       const dimensions = CARD_DIMENSIONS[input.kind];
       nextZ += 1;
       let bodyJson: string;
-      if (isMediaCardKind(input.kind)) {
+      if (input.kind === CHART_CARD_KIND) {
+        const chart = parseOrThrow(chartDataSchema, input.body, "body");
+        bodyJson = JSON.stringify(chart);
+      } else if (isMediaCardKind(input.kind)) {
         const body = input.body as { asset_id: string; text?: string; filename?: string };
         if (!readAssetMeta(db, body.asset_id)) {
           throw new CardError("not_found", `Asset ${body.asset_id} was not found.`);
@@ -493,7 +543,9 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
       const existing = toCardDto(row);
       let body: CardBody;
       if (item.patch.body !== undefined) {
-        if (isMediaCardKind(existing.kind)) {
+        if (existing.kind === CHART_CARD_KIND) {
+          body = parseOrThrow(chartDataSchema, item.patch.body, "body");
+        } else if (isMediaCardKind(existing.kind)) {
           const patchBody = parseOrThrow(mediaBodyPatchSchema, item.patch.body, "body");
           const assetId = patchBody.asset_id ?? existing.body.asset_id;
           if (!assetId) {
@@ -504,7 +556,7 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
           }
           const filename = patchBody.filename ?? existing.body.filename;
           body = {
-            text: patchBody.text ?? existing.body.text,
+            text: patchBody.text ?? existing.body.text ?? "",
             asset_id: assetId,
             ...(filename !== undefined ? { filename } : {}),
           };
