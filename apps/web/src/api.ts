@@ -21,15 +21,92 @@ export interface Board {
   updated_at: string;
 }
 
-export async function apiGet<T>(token: string, path: string): Promise<T> {
+export type CardKind =
+  "sticky" | "note" | "question" | "decision" | "source" | "link" | "heading" | "code" | "table";
+
+export interface CardBody {
+  text: string;
+}
+
+export interface Card {
+  id: string;
+  board_id: string;
+  kind: CardKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  z: number;
+  parent_id: string | null;
+  body: CardBody;
+  style: Record<string, unknown>;
+  rev: number;
+  source_paths: string[];
+  verified_commit: string | null;
+  status: string | null;
+  tags: string[];
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface CardPatch {
+  body?: CardBody;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rot?: number;
+  style?: Record<string, unknown>;
+}
+
+export interface Camera {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export const DEFAULT_CAMERA: Camera = { x: 0, y: 0, z: 1 };
+
+export interface BoardDetailResponse {
+  board: Board;
+  cards: Card[];
+  camera: Camera;
+}
+
+export class ApiError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export async function apiRequest<T>(
+  token: string,
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (options.body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(path, {
-    headers: { authorization: `Bearer ${token}` },
+    method: options.method ?? "GET",
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
-      error?: { message?: string };
+      error?: { code?: string; message?: string };
     } | null;
-    throw new Error(body?.error?.message ?? `Request failed (${response.status})`);
+    throw new ApiError(
+      body?.error?.code ?? "internal",
+      body?.error?.message ?? `Request failed (${response.status})`,
+    );
   }
   return (await response.json()) as T;
+}
+
+export async function apiGet<T>(token: string, path: string): Promise<T> {
+  return apiRequest<T>(token, path);
 }

@@ -1,0 +1,337 @@
+import { useEffect, useRef, useState } from "react";
+import type { Card } from "./api";
+import { kindMeta } from "./cardKinds";
+import { useAtrium } from "./store";
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function withContentKeys(values: string[]): Array<{ key: string; value: string }> {
+  const counts = new Map<string, number>();
+  return values.map((value) => {
+    const count = (counts.get(value) ?? 0) + 1;
+    counts.set(value, count);
+    return { key: `${value}\u0000${count}`, value };
+  });
+}
+
+function splitTableLine(line: string): Array<{ key: string; value: string }> {
+  return withContentKeys(line.split("|").map((cell) => cell.trim()));
+}
+
+function TableText({ text }: { text: string }) {
+  const lines = text.split("\n").filter((line) => line.trim().length > 0);
+  const rows = withContentKeys(lines);
+  const header = rows[0];
+  if (!header) return null;
+  return (
+    <table className="tableText" aria-label="Table card content">
+      <thead>
+        <tr>
+          {splitTableLine(header.value).map((cell) => (
+            <th key={cell.key}>{cell.value}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.slice(1).map((row) => (
+          <tr key={row.key}>
+            {splitTableLine(row.value).map((cell) => (
+              <td key={cell.key}>{cell.value}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function CardText({ kind, text }: { kind: Card["kind"]; text: string }) {
+  if (!text) return <span className="cardPlaceholder">Double-click to edit</span>;
+  if (kind === "code") {
+    return (
+      <pre className="codeText">
+        <code>{text}</code>
+      </pre>
+    );
+  }
+  if (kind === "table") return <TableText text={text} />;
+  if (kind === "heading") return <h3 className="headingText">{text}</h3>;
+  if (kind === "link") return <p className="cardText linkText">{text}</p>;
+  return <p className="cardText">{text}</p>;
+}
+
+export function TextCard({ card }: { card: Card }) {
+  const meta = kindMeta(card.kind);
+  const selected = useAtrium((state) => state.selectedCardId === card.id);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(card.body.text);
+  const editingRef = useRef(false);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const stopDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => stopDragRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    if (!editing) return;
+    const editor = editorRef.current;
+    if (editor) {
+      editor.focus();
+      editor.select();
+    }
+  }, [editing]);
+
+  function beginEdit(): void {
+    if (editingRef.current) return;
+    editingRef.current = true;
+    setDraft(card.body.text);
+    setEditing(true);
+  }
+
+  function commitEdit(): void {
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    const text = draft;
+    setEditing(false);
+    if (text !== card.body.text) {
+      void useAtrium.getState().saveCardText(card.id, text);
+    }
+  }
+
+  function cancelEdit(): void {
+    editingRef.current = false;
+    setEditing(false);
+    setDraft(card.body.text);
+  }
+
+  function onEditorKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelEdit();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      commitEdit();
+    }
+  }
+
+  function onPointerDown(event: React.PointerEvent<HTMLElement>): void {
+    if (event.button !== 0) return;
+    const target = event.target as Element;
+    if (target.closest("textarea, input, button, [data-card-control]")) return;
+    event.stopPropagation();
+    const store = useAtrium.getState();
+    const wasSelected = store.selectedCardId === card.id;
+    const wasEditing = editingRef.current;
+    store.selectCard(card.id);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origX = card.x;
+    const origY = card.y;
+    const zoom = store.camera.z || 1;
+    let moved = false;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      stopDragRef.current = null;
+    };
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+      if (!moved) return;
+      useAtrium.getState().patchCardLocal(card.id, {
+        x: Math.round(origX + dx / zoom),
+        y: Math.round(origY + dy / zoom),
+      });
+    };
+    const onUp = () => {
+      cleanup();
+      if (moved) {
+        const latest = useAtrium.getState().cards.find((item) => item.id === card.id);
+        if (latest) {
+          void useAtrium.getState().saveCardPatch(card.id, { x: latest.x, y: latest.y });
+        }
+      } else if (wasSelected && !wasEditing) {
+        beginEdit();
+      }
+    };
+    stopDragRef.current?.();
+    stopDragRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  function onDoubleClick(event: React.MouseEvent<HTMLElement>): void {
+    const target = event.target as Element;
+    if (target.closest("textarea, input, button")) return;
+    event.stopPropagation();
+    beginEdit();
+  }
+
+  function startRotate(event: React.PointerEvent<HTMLButtonElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    useAtrium.getState().selectCard(card.id);
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const startAngle = (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI;
+    const startRot = card.rot;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      stopDragRef.current = null;
+    };
+    const onMove = (ev: PointerEvent) => {
+      const angle = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI;
+      let rot = startRot + (angle - startAngle);
+      while (rot > 180) rot -= 360;
+      while (rot <= -180) rot += 360;
+      if (Math.abs(rot) < 2) rot = 0;
+      useAtrium.getState().patchCardLocal(card.id, { rot: Math.round(rot * 10) / 10 });
+    };
+    const onUp = () => {
+      cleanup();
+      const latest = useAtrium.getState().cards.find((item) => item.id === card.id);
+      if (latest) void useAtrium.getState().saveCardPatch(card.id, { rot: latest.rot });
+    };
+    stopDragRef.current?.();
+    stopDragRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  function startResize(event: React.PointerEvent<HTMLButtonElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const store = useAtrium.getState();
+    store.selectCard(card.id);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origW = card.w;
+    const origH = card.h;
+    const rot = (card.rot * Math.PI) / 180;
+    const zoom = store.camera.z || 1;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      stopDragRef.current = null;
+    };
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / zoom;
+      const dy = (ev.clientY - startY) / zoom;
+      const deltaW = dx * Math.cos(rot) + dy * Math.sin(rot);
+      const deltaH = -dx * Math.sin(rot) + dy * Math.cos(rot);
+      useAtrium.getState().patchCardLocal(card.id, {
+        w: clamp(Math.round(origW + deltaW), meta.minW, 1600),
+        h: clamp(Math.round(origH + deltaH), meta.minH, 1600),
+      });
+    };
+    const onUp = () => {
+      cleanup();
+      const latest = useAtrium.getState().cards.find((item) => item.id === card.id);
+      if (latest) {
+        void useAtrium.getState().saveCardPatch(card.id, { w: latest.w, h: latest.h });
+      }
+    };
+    stopDragRef.current?.();
+    stopDragRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  return (
+    <article
+      ref={rootRef}
+      className={`card card-${card.kind}`}
+      style={{
+        left: card.x,
+        top: card.y,
+        width: card.w,
+        height: card.h,
+        transform: `rotate(${card.rot}deg)`,
+        zIndex: selected ? 10000 : card.z,
+      }}
+      aria-label={`${meta.label} card${card.body.text ? `: ${card.body.text}` : ""}`}
+      data-card-id={card.id}
+      data-selected={selected ? "true" : undefined}
+      onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
+    >
+      {meta.kind !== "heading" ? <div className="cardKicker">{meta.label}</div> : null}
+      <div className="cardBody">
+        {editing ? (
+          <textarea
+            ref={editorRef}
+            className="cardEditor"
+            aria-label={`Edit ${meta.label.toLowerCase()} text`}
+            value={draft}
+            spellCheck={false}
+            onChange={(event) => setDraft(event.target.value)}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onBlur={commitEdit}
+            onKeyDown={onEditorKeyDown}
+          />
+        ) : (
+          <CardText kind={card.kind} text={card.body.text} />
+        )}
+      </div>
+      {selected ? (
+        <>
+          <button
+            type="button"
+            className="handle handle-rotate"
+            aria-label="Rotate card"
+            title="Drag to rotate"
+            data-card-control
+            onPointerDown={startRotate}
+          />
+          <button
+            type="button"
+            className="handle handle-resize"
+            aria-label="Resize card"
+            title="Drag to resize"
+            data-card-control
+            onPointerDown={startResize}
+          />
+          <button
+            type="button"
+            className="handle handle-delete"
+            aria-label="Delete card"
+            title="Delete card"
+            data-card-control
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void useAtrium.getState().deleteCard(card.id);
+            }}
+          >
+            ×
+          </button>
+        </>
+      ) : null}
+    </article>
+  );
+}

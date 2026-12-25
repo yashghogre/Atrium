@@ -42,6 +42,33 @@ export interface ListBoardsResult {
   }>;
 }
 
+export interface ToolCallOutcome<T = unknown> {
+  isError: boolean;
+  result?: T;
+  error?: { code: string; message: string };
+}
+
+/** Call any MCP tool and parse its structured result or structured error payload. */
+export async function callTool<T = unknown>(
+  session: McpSession,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<ToolCallOutcome<T>> {
+  const response = await session.client.callTool({ name, arguments: args });
+  const textBlock = Array.isArray(response.content)
+    ? (response.content as Array<{ type: string; text?: string }>).find(
+        (block) => block.type === "text",
+      )
+    : undefined;
+  const text = textBlock?.text ?? "";
+  const parsed = text ? JSON.parse(text) : null;
+  if (response.isError) {
+    return { isError: true, error: parsed?.error };
+  }
+  const result = (response.structuredContent ?? parsed) as T;
+  return { isError: false, result };
+}
+
 /** Call list_boards and read its structured result, or its structured error payload. */
 export async function callListBoards(
   session: McpSession,

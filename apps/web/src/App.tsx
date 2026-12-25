@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BoardCanvas } from "./BoardCanvas";
 import { useAtrium } from "./store";
 
 const SPACES = [
@@ -17,15 +18,7 @@ const SPACE_LABELS: Record<string, string> = {
   archive: "Archive",
 };
 
-const EMPTY_COPY: Record<string, string> = {
-  map: "Your Garden's pinned overview will live here.",
-  inbox: "Quick captures and unfiled agent findings land here.",
-  brain: "Boards that explain how parts of the system work will live here.",
-  work: "Plans, research and decisions will live here.",
-  archive: "Finished Boards move here and stay searchable.",
-};
-
-function Sidebar() {
+function Sidebar({ hidden }: { hidden: boolean }) {
   const gardens = useAtrium((state) => state.gardens);
   const gardenId = useAtrium((state) => state.gardenId);
   const boards = useAtrium((state) => state.boards);
@@ -45,7 +38,7 @@ function Sidebar() {
   }, [menuOpen]);
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" hidden={hidden}>
       <div className="gardenSwitchWrap">
         <button
           type="button"
@@ -126,7 +119,13 @@ function Sidebar() {
   );
 }
 
-function Stage() {
+function Stage({
+  sidebarHidden,
+  onToggleSidebar,
+}: {
+  sidebarHidden: boolean;
+  onToggleSidebar: () => void;
+}) {
   const ready = useAtrium((state) => state.ready);
   const loading = useAtrium((state) => state.loading);
   const error = useAtrium((state) => state.error);
@@ -175,21 +174,29 @@ function Stage() {
       <div className="board">
         <div className="grid" aria-hidden="true" />
         <header className="topbar">
-          <div className="crumb">
-            <span className="crumbSpace">
-              {SPACE_LABELS[activeBoard.space] ?? activeBoard.space}
-            </span>
-            <span className="sep" aria-hidden="true">
-              /
-            </span>
-            <h1 className="crumbTitle">{activeBoard.title}</h1>
+          <div className="topbarLeft">
+            <button
+              type="button"
+              className="iconBtn"
+              aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+              title={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+              onClick={onToggleSidebar}
+            >
+              ☰
+            </button>
+            <div className="crumb">
+              <span className="crumbSpace">
+                {SPACE_LABELS[activeBoard.space] ?? activeBoard.space}
+              </span>
+              <span className="sep" aria-hidden="true">
+                /
+              </span>
+              <h1 className="crumbTitle">{activeBoard.title}</h1>
+            </div>
           </div>
           <span className="chip">{activeBoard.type}</span>
         </header>
-        <section className="emptyState" aria-label={`${activeBoard.title} board`}>
-          <h2>This board is empty</h2>
-          <p>{EMPTY_COPY[activeBoard.space] ?? "Cards will appear here."}</p>
-        </section>
+        <BoardCanvas />
       </div>
     </main>
   );
@@ -198,6 +205,7 @@ function Stage() {
 export function App() {
   const init = useAtrium((state) => state.init);
   const token = useAtrium((state) => state.token);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
 
   useEffect(() => {
     void init();
@@ -227,8 +235,11 @@ export function App() {
 
   return (
     <div className="app">
-      <Sidebar />
-      <Stage />
+      <Sidebar hidden={sidebarHidden} />
+      <Stage
+        sidebarHidden={sidebarHidden}
+        onToggleSidebar={() => setSidebarHidden((hidden) => !hidden)}
+      />
     </div>
   );
 }

@@ -8,18 +8,9 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { registerCardTools } from "./mcpCards";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
-
-type ToolErrorCode = "not_found" | "invalid" | "forbidden" | "stale_rev" | "internal";
-
-class ToolError extends Error {
-  readonly code: ToolErrorCode;
-
-  constructor(code: ToolErrorCode, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
+import { ToolError, type ToolErrorCode } from "./toolError";
 
 /** Resolve the Garden from the project folder, or from an explicit garden_id. Reads never create one. */
 export function resolveGardenForCall(explicitGardenId?: string): GardenRecord {
@@ -66,6 +57,35 @@ async function apiGet<T>(runtime: DaemonRuntime, apiPath: string): Promise<T> {
   }
   if (!body) throw new ToolError("internal", "Daemon returned an empty response.");
   return body;
+}
+
+/** Send a mutating or read request and map daemon structured errors to tool errors. */
+async function apiRequest<T>(
+  runtime: DaemonRuntime,
+  method: string,
+  apiPath: string,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = { authorization: `Bearer ${runtime.token}` };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const response = await fetch(`http://127.0.0.1:${runtime.port}${apiPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const payload = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string } } | null)?.error;
+    const known: ToolErrorCode[] = ["not_found", "invalid", "forbidden", "stale_rev", "internal"];
+    const code: ToolErrorCode =
+      error?.code && (known as string[]).includes(error.code)
+        ? (error.code as ToolErrorCode)
+        : "internal";
+    throw new ToolError(code, error?.message ?? `Daemon request failed (${response.status})`);
+  }
+  if (payload === null) throw new ToolError("internal", "Daemon returned an empty response.");
+  return payload as T;
 }
 
 export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<void> {
@@ -163,6 +183,12 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       }
     },
   );
+
+  registerCardTools(server, {
+    resolveGarden: resolveGardenForCall,
+    connectDaemon,
+    request: apiRequest,
+  });
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

@@ -22,7 +22,53 @@ interface BoardsResponse {
 
 interface BoardResponse {
   board: BoardDto;
-  cards: unknown[];
+  cards: CardDto[];
+  camera: Camera;
+}
+
+interface Camera {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface CardDto {
+  id: string;
+  board_id: string;
+  kind: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  z: number;
+  parent_id: string | null;
+  body: { text: string };
+  style: Record<string, unknown>;
+  rev: number;
+  source_paths: string[];
+  verified_commit: string | null;
+  status: string | null;
+  tags: string[];
+  updated_by: string | null;
+  updated_at: string;
+}
+
+interface CardsResponse {
+  cards: CardDto[];
+}
+
+interface CardResponse {
+  card: CardDto;
+}
+
+interface CameraResponse {
+  camera: Camera;
+  rev: number;
+}
+
+interface ApiErrorBody {
+  error: { code: string; message: string };
 }
 
 setDefaultTimeout(20_000);
@@ -257,4 +303,259 @@ test("daemon stays alive while a WebSocket UI client is connected", async () => 
     () => !ws.hasRuntimeFile() && !isAlive(open.pid),
     "daemon exit after UI disconnected",
   );
+});
+
+test("creates, updates, rejects stale and invalid writes, and deletes text cards through the API", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<BoardsResponse>(open, `/api/gardens/${garden.id}/boards`);
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const created = await ws.api<CardsResponse>(open, `/api/boards/${map.id}/cards`, {
+    method: "POST",
+    body: {
+      cards: [
+        {
+          kind: "sticky",
+          body: { text: "Remember the milk" },
+          x: 40,
+          y: 60,
+          w: 260,
+          h: 180,
+          rot: 8,
+          style: { tone: "warm", pinned: true },
+        },
+        { kind: "heading", body: { text: "Sprint 1" } },
+      ],
+    },
+  });
+  expect(created.status).toBe(201);
+  expect(created.body.cards).toHaveLength(2);
+  const sticky = created.body.cards[0];
+  const heading = created.body.cards[1];
+  if (!sticky || !heading) throw new Error("Expected two created cards");
+  expect(sticky).toMatchObject({
+    board_id: map.id,
+    kind: "sticky",
+    body: { text: "Remember the milk" },
+    x: 40,
+    y: 60,
+    w: 260,
+    h: 180,
+    rot: 8,
+    style: { tone: "warm", pinned: true },
+    rev: 1,
+    parent_id: null,
+    tags: [],
+    status: null,
+    updated_by: "you",
+  });
+  expect(typeof sticky.id).toBe("string");
+  expect(typeof sticky.updated_at).toBe("string");
+  expect(heading).toMatchObject({
+    board_id: map.id,
+    kind: "heading",
+    body: { text: "Sprint 1" },
+    x: 0,
+    y: 0,
+    w: 340,
+    h: 90,
+    rot: 0,
+    style: {},
+    rev: 1,
+  });
+
+  const detail = await ws.api<BoardResponse>(open, `/api/boards/${map.id}`);
+  expect(detail.status).toBe(200);
+  expect(detail.body.cards).toHaveLength(2);
+  expect(detail.body.camera).toEqual({ x: 0, y: 0, z: 1 });
+  const listed = await ws.api<CardsResponse>(open, `/api/boards/${map.id}/cards`);
+  expect(listed.status).toBe(200);
+  expect(listed.body.cards.map((card) => card.id)).toEqual([sticky.id, heading.id]);
+
+  const updated = await ws.api<CardResponse>(open, `/api/cards/${sticky.id}`, {
+    method: "PATCH",
+    body: {
+      patch: {
+        body: { text: "Buy oat milk" },
+        x: 120,
+        y: 140,
+        w: 300,
+        h: 200,
+        rot: -15,
+        style: { tone: "cool" },
+      },
+      expected_rev: 1,
+    },
+  });
+  expect(updated.status).toBe(200);
+  expect(updated.body.card).toMatchObject({
+    id: sticky.id,
+    body: { text: "Buy oat milk" },
+    x: 120,
+    y: 140,
+    w: 300,
+    h: 200,
+    rot: -15,
+    style: { tone: "cool", pinned: true },
+    rev: 2,
+  });
+  expect(updated.body.card.updated_at).toBeString();
+
+  const stale = await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}`, {
+    method: "PATCH",
+    body: { patch: { x: 999 }, expected_rev: 1 },
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.body.error.code).toBe("stale_rev");
+  expect(stale.body.error.message.length).toBeGreaterThan(0);
+  const unchanged = await ws.api<CardResponse>(open, `/api/cards/${sticky.id}`);
+  expect(unchanged.body.card.x).toBe(120);
+
+  for (const body of [
+    { cards: [{ kind: "diagram", body: { text: "nope" } }] },
+    { cards: [{ kind: "sticky", body: { text: "nope" }, w: -10 }] },
+    { cards: [{ kind: "sticky", body: { text: 42 } }] },
+    { cards: [] },
+  ]) {
+    const invalid = await ws.api<ApiErrorBody>(open, `/api/boards/${map.id}/cards`, {
+      method: "POST",
+      body,
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("invalid");
+  }
+  for (const patch of [{}, { body: { text: 42 } }, { rot: "sideways" }]) {
+    const invalid = await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}`, {
+      method: "PATCH",
+      body: { patch },
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("invalid");
+  }
+
+  expect(
+    (
+      await ws.api<ApiErrorBody>(open, "/api/boards/not-a-board/cards", {
+        method: "POST",
+        body: { cards: [{ kind: "sticky" }] },
+      })
+    ).status,
+  ).toBe(404);
+  expect(
+    (
+      await ws.api<ApiErrorBody>(open, "/api/cards/not-a-card", {
+        method: "PATCH",
+        body: { patch: { x: 1 } },
+      })
+    ).status,
+  ).toBe(404);
+  expect((await ws.api<ApiErrorBody>(open, "/api/cards/not-a-card")).status).toBe(404);
+
+  const staleDelete = await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}?expected_rev=1`, {
+    method: "DELETE",
+  });
+  expect(staleDelete.status).toBe(409);
+  expect(staleDelete.body.error.code).toBe("stale_rev");
+  const deleted = await ws.api<{ ok: boolean; id: string }>(
+    open,
+    `/api/cards/${sticky.id}?expected_rev=2`,
+    { method: "DELETE" },
+  );
+  expect(deleted.status).toBe(200);
+  expect(deleted.body).toEqual({ ok: true, id: sticky.id });
+  expect((await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}`)).status).toBe(404);
+  const remaining = await ws.api<CardsResponse>(open, `/api/boards/${map.id}/cards`);
+  expect(remaining.body.cards.map((card) => card.id)).toEqual([heading.id]);
+});
+
+test("supports all nine text card kinds and persists each board camera across restarts", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<BoardsResponse>(open, `/api/gardens/${garden.id}/boards`);
+  const map = boards.body.boards.find((board) => board.space === "map");
+  const inbox = boards.body.boards.find((board) => board.space === "inbox");
+  if (!map || !inbox) throw new Error("Expected Map and Inbox boards");
+
+  const kinds = [
+    "sticky",
+    "note",
+    "question",
+    "decision",
+    "source",
+    "link",
+    "heading",
+    "code",
+    "table",
+  ];
+  const created = await ws.api<CardsResponse>(open, `/api/boards/${map.id}/cards`, {
+    method: "POST",
+    body: { cards: kinds.map((kind) => ({ kind, body: { text: `Text for ${kind}` } })) },
+  });
+  expect(created.status).toBe(201);
+  expect(created.body.cards.map((card) => card.kind)).toEqual(kinds);
+  for (const card of created.body.cards) {
+    expect(card.body.text).toBe(`Text for ${card.kind}`);
+    expect(card.w).toBeGreaterThan(0);
+    expect(card.h).toBeGreaterThan(0);
+  }
+
+  const cameraUpdate = await ws.api<CameraResponse>(open, `/api/boards/${map.id}/camera`, {
+    method: "PATCH",
+    body: { camera: { x: 120, y: -45, z: 1.5 } },
+  });
+  expect(cameraUpdate.status).toBe(200);
+  expect(cameraUpdate.body.camera).toEqual({ x: 120, y: -45, z: 1.5 });
+  expect(cameraUpdate.body.rev).toBe(2);
+  const detail = await ws.api<BoardResponse>(open, `/api/boards/${map.id}`);
+  expect(detail.body.camera).toEqual({ x: 120, y: -45, z: 1.5 });
+
+  const staleCamera = await ws.api<ApiErrorBody>(open, `/api/boards/${map.id}/camera`, {
+    method: "PATCH",
+    body: { camera: { x: 0, y: 0, z: 1 }, expected_rev: 1 },
+  });
+  expect(staleCamera.status).toBe(409);
+  expect(staleCamera.body.error.code).toBe("stale_rev");
+  const nextCamera = await ws.api<CameraResponse>(open, `/api/boards/${map.id}/camera`, {
+    method: "PATCH",
+    body: { camera: { x: 30, y: 40, z: 0.8 }, expected_rev: 2 },
+  });
+  expect(nextCamera.status).toBe(200);
+  expect(nextCamera.body.camera).toEqual({ x: 30, y: 40, z: 0.8 });
+
+  for (const camera of [
+    { x: 0, y: 0, z: 0 },
+    { x: "0", y: 0, z: 1 },
+    { x: 0, y: 0 },
+  ]) {
+    const invalid = await ws.api<ApiErrorBody>(open, `/api/boards/${map.id}/camera`, {
+      method: "PATCH",
+      body: { camera },
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("invalid");
+  }
+  expect(
+    (
+      await ws.api<ApiErrorBody>(open, "/api/boards/not-a-board/camera", {
+        method: "PATCH",
+        body: { camera: { x: 0, y: 0, z: 1 } },
+      })
+    ).status,
+  ).toBe(404);
+
+  const inboxCamera = await ws.api<CameraResponse>(open, `/api/boards/${inbox.id}/camera`, {
+    method: "PATCH",
+    body: { camera: { x: 5, y: 6, z: 1.2 } },
+  });
+  expect(inboxCamera.status).toBe(200);
+
+  await ws.stopDaemon();
+  const reopened = await ws.open("alpha");
+  const mapAfter = await ws.api<BoardResponse>(reopened, `/api/boards/${map.id}`);
+  expect(mapAfter.body.camera).toEqual({ x: 30, y: 40, z: 0.8 });
+  expect(mapAfter.body.cards).toHaveLength(9);
+  const inboxAfter = await ws.api<BoardResponse>(reopened, `/api/boards/${inbox.id}`);
+  expect(inboxAfter.body.camera).toEqual({ x: 5, y: 6, z: 1.2 });
 });

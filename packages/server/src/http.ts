@@ -9,6 +9,7 @@ import {
   openGardenStore,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import { handleCardRoute } from "./httpCards";
 
 export interface WsData {
   client: string;
@@ -119,18 +120,20 @@ function serveStatic(ctx: DaemonContext, request: Request, pathname: string): Re
   return new Response(Bun.file(file), { headers });
 }
 
-function handleApi(ctx: DaemonContext, request: Request, url: URL): Response {
-  if (request.method !== "GET")
-    return jsonError(405, "method_not_allowed", "Only GET is supported.");
+async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promise<Response> {
+  const method = request.method;
   const pathname = url.pathname;
   if (pathname === "/api/health") {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Only GET is supported.");
     return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: "0.1.0" });
   }
   if (pathname === "/api/gardens") {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Only GET is supported.");
     return json({ gardens: listGardens() });
   }
   const boardsMatch = /^\/api\/gardens\/([^/]+)\/boards$/.exec(pathname);
   if (boardsMatch) {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Only GET is supported.");
     const gardenId = decodeURIComponent(boardsMatch[1] as string);
     const garden = getGarden(gardenId);
     if (!garden) return jsonError(404, "not_found", `Garden ${gardenId} is not registered.`);
@@ -142,15 +145,25 @@ function handleApi(ctx: DaemonContext, request: Request, url: URL): Response {
   }
   const boardMatch = /^\/api\/boards\/([^/]+)$/.exec(pathname);
   if (boardMatch) {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Only GET is supported.");
     const boardId = decodeURIComponent(boardMatch[1] as string);
     for (const garden of listGardens()) {
       const store = getStore(ctx, garden);
       if (!store) continue;
       const detail = store.getBoard(garden.id, boardId);
-      if (detail) return json({ garden, board: detail.board, cards: detail.cards });
+      if (detail) {
+        return json({
+          garden,
+          board: detail.board,
+          cards: detail.cards,
+          camera: detail.camera,
+        });
+      }
     }
     return jsonError(404, "not_found", `Board ${boardId} was not found.`);
   }
+  const cardResponse = await handleCardRoute(ctx, request, url);
+  if (cardResponse) return cardResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

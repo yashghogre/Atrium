@@ -1,7 +1,27 @@
 import { create } from "zustand";
-import { apiGet, type Board, type Garden } from "./api";
+import {
+  apiGet,
+  apiRequest,
+  type Board,
+  type BoardDetailResponse,
+  type Camera,
+  type Card,
+  type CardKind,
+  type CardPatch,
+  DEFAULT_CAMERA,
+  type Garden,
+} from "./api";
 
 const TOKEN_KEY = "atrium.token";
+
+interface CreateCardInput {
+  kind: CardKind;
+  body: { text: string };
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 interface AtriumState {
   token: string | null;
@@ -9,12 +29,27 @@ interface AtriumState {
   gardenId: string | null;
   boards: Board[];
   activeBoard: Board | null;
+  cards: Card[];
+  camera: Camera;
+  selectedCardId: string | null;
+  cardError: string | null;
   loading: boolean;
   ready: boolean;
   error: string | null;
   init: () => Promise<void>;
   selectGarden: (gardenId: string) => Promise<void>;
   selectBoard: (boardId: string) => Promise<void>;
+  selectCard: (cardId: string | null) => void;
+  createCard: (input: CreateCardInput) => Promise<Card | null>;
+  patchCardLocal: (
+    cardId: string,
+    patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "rot">>,
+  ) => void;
+  saveCardPatch: (cardId: string, patch: CardPatch) => Promise<boolean>;
+  saveCardText: (cardId: string, text: string) => Promise<boolean>;
+  deleteCard: (cardId: string) => Promise<boolean>;
+  setCamera: (camera: Camera) => void;
+  saveCamera: (boardId: string, camera: Camera) => Promise<void>;
 }
 
 function readTokenFromLocation(): { token: string | null; gardenId: string | null } {
@@ -43,7 +78,59 @@ function pickGarden(gardens: Garden[], requested: string | null): Garden | null 
   return opened[0] ?? gardens[0] ?? null;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export const useAtrium = create<AtriumState>((set, get) => {
+  function replaceCard(updated: Card): void {
+    set((state) => ({
+      cards: state.cards.map((card) => (card.id === updated.id ? updated : card)),
+    }));
+  }
+
+  function adjustCardCount(delta: number): void {
+    set((state) => {
+      const boardId = state.activeBoard?.id;
+      if (!boardId) return {};
+      return {
+        activeBoard:
+          state.activeBoard === null
+            ? null
+            : {
+                ...state.activeBoard,
+                card_count: Math.max(0, state.activeBoard.card_count + delta),
+              },
+        boards: state.boards.map((board) =>
+          board.id === boardId
+            ? { ...board, card_count: Math.max(0, board.card_count + delta) }
+            : board,
+        ),
+      };
+    });
+  }
+
+  function reportCardError(message: string): void {
+    set({ cardError: message });
+  }
+
+  async function resyncActiveBoard(): Promise<void> {
+    const { token, activeBoard } = get();
+    if (!token || !activeBoard) return;
+    const boardId = activeBoard.id;
+    try {
+      const detail = await apiGet<BoardDetailResponse>(token, `/api/boards/${boardId}`);
+      if (get().activeBoard?.id !== boardId) return;
+      set({
+        activeBoard: detail.board,
+        cards: detail.cards,
+        camera: detail.camera ?? get().camera,
+      });
+    } catch {
+      // Keep the current error message; the next board load will resync.
+    }
+  }
+
   async function loadGarden(token: string, gardenId: string): Promise<void> {
     const [boardsPayload, gardensPayload] = await Promise.all([
       apiGet<{ garden: Garden; boards: Board[] }>(
@@ -55,18 +142,26 @@ export const useAtrium = create<AtriumState>((set, get) => {
     const boards = boardsPayload.boards;
     const mapBoard = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
     let activeBoard: Board | null = null;
+    let cards: Card[] = [];
+    let camera: Camera = DEFAULT_CAMERA;
     if (mapBoard) {
-      const detail = await apiGet<{ board: Board }>(
+      const detail = await apiGet<BoardDetailResponse>(
         token,
         `/api/boards/${encodeURIComponent(mapBoard.id)}`,
       );
       activeBoard = detail.board;
+      cards = detail.cards ?? [];
+      camera = detail.camera ?? DEFAULT_CAMERA;
     }
     set({
       gardens: gardensPayload.gardens,
       gardenId,
       boards,
       activeBoard,
+      cards,
+      camera,
+      selectedCardId: null,
+      cardError: null,
       loading: false,
       ready: true,
       error: null,
@@ -79,6 +174,10 @@ export const useAtrium = create<AtriumState>((set, get) => {
     gardenId: null,
     boards: [],
     activeBoard: null,
+    cards: [],
+    camera: DEFAULT_CAMERA,
+    selectedCardId: null,
+    cardError: null,
     loading: true,
     ready: false,
     error: null,
@@ -107,7 +206,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
         set({
           loading: false,
           ready: true,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         });
       }
     },
@@ -121,7 +220,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
       } catch (error) {
         set({
           loading: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         });
       }
     },
@@ -130,13 +229,124 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const token = get().token;
       if (!token) return;
       try {
-        const detail = await apiGet<{ board: Board }>(
+        const detail = await apiGet<BoardDetailResponse>(
           token,
           `/api/boards/${encodeURIComponent(boardId)}`,
         );
-        set({ activeBoard: detail.board });
+        set((state) => ({
+          activeBoard: detail.board,
+          cards: detail.cards ?? [],
+          camera: detail.camera ?? DEFAULT_CAMERA,
+          selectedCardId: null,
+          cardError: null,
+          boards: state.boards.map((board) =>
+            board.id === detail.board.id
+              ? { ...board, card_count: detail.board.card_count }
+              : board,
+          ),
+        }));
       } catch (error) {
-        set({ error: error instanceof Error ? error.message : String(error) });
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    selectCard: (cardId) => {
+      if (get().selectedCardId !== cardId) set({ selectedCardId: cardId });
+    },
+
+    createCard: async (input) => {
+      const { token, activeBoard } = get();
+      if (!token || !activeBoard) return null;
+      try {
+        const payload = await apiRequest<{ cards: Card[] }>(
+          token,
+          `/api/boards/${encodeURIComponent(activeBoard.id)}/cards`,
+          { method: "POST", body: { cards: [input] } },
+        );
+        const created = payload.cards[0];
+        if (!created) return null;
+        set((state) => ({
+          cards: [...state.cards, created],
+          selectedCardId: created.id,
+          cardError: null,
+        }));
+        adjustCardCount(1);
+        return created;
+      } catch (error) {
+        reportCardError(`Couldn't create the card: ${errorMessage(error)}`);
+        return null;
+      }
+    },
+
+    patchCardLocal: (cardId, patch) => {
+      set((state) => ({
+        cards: state.cards.map((card) => (card.id === cardId ? { ...card, ...patch } : card)),
+      }));
+    },
+
+    saveCardPatch: async (cardId, patch) => {
+      const { token, cards } = get();
+      const card = cards.find((item) => item.id === cardId);
+      if (!token || !card) return false;
+      try {
+        const payload = await apiRequest<{ card: Card }>(
+          token,
+          `/api/cards/${encodeURIComponent(cardId)}`,
+          { method: "PATCH", body: { patch, expected_rev: card.rev } },
+        );
+        replaceCard(payload.card);
+        set({ cardError: null });
+        return true;
+      } catch (error) {
+        reportCardError(`Couldn't save the card: ${errorMessage(error)}`);
+        await resyncActiveBoard();
+        return false;
+      }
+    },
+
+    saveCardText: async (cardId, text) => {
+      return get().saveCardPatch(cardId, { body: { text } });
+    },
+
+    deleteCard: async (cardId) => {
+      const { token, cards } = get();
+      const card = cards.find((item) => item.id === cardId);
+      if (!token || !card) return false;
+      try {
+        await apiRequest<{ ok: boolean; id: string }>(
+          token,
+          `/api/cards/${encodeURIComponent(cardId)}?expected_rev=${card.rev}`,
+          { method: "DELETE" },
+        );
+        set((state) => ({
+          cards: state.cards.filter((item) => item.id !== cardId),
+          selectedCardId: state.selectedCardId === cardId ? null : state.selectedCardId,
+          cardError: null,
+        }));
+        adjustCardCount(-1);
+        return true;
+      } catch (error) {
+        reportCardError(`Couldn't delete the card: ${errorMessage(error)}`);
+        await resyncActiveBoard();
+        return false;
+      }
+    },
+
+    setCamera: (camera) => set({ camera }),
+
+    saveCamera: async (boardId, camera) => {
+      const token = get().token;
+      if (!token) return;
+      try {
+        await apiRequest<{ camera: Camera; rev: number }>(
+          token,
+          `/api/boards/${encodeURIComponent(boardId)}/camera`,
+          { method: "PATCH", body: { camera } },
+        );
+      } catch (error) {
+        if (get().activeBoard?.id === boardId) {
+          reportCardError(`Couldn't save the board camera: ${errorMessage(error)}`);
+        }
       }
     },
   };
