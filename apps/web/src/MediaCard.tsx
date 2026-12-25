@@ -130,7 +130,10 @@ export function MediaBody({ card }: { card: Card }) {
     // biome-ignore lint/a11y/useMediaCaption: user-uploaded videos have no caption track in v0.1.0
     preview = <video className="mediaVideo" src={url} controls preload="metadata" />;
   } else {
-    const alt = caption || filename || (card.kind === "gif" ? "GIF" : "Image");
+    const alt =
+      caption ||
+      filename ||
+      (card.kind === "gif" ? "GIF" : card.kind === "sticker" ? "Sticker" : "Image");
     preview = <img className="mediaImage" src={url} alt={alt} draggable={false} />;
   }
 

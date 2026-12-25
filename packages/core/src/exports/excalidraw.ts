@@ -692,6 +692,7 @@ function cardElements(
   if (
     card.kind === "image" ||
     card.kind === "gif" ||
+    card.kind === "sticker" ||
     card.kind === "voice" ||
     card.kind === "video" ||
     card.kind === "file/pdf"
@@ -774,7 +775,13 @@ function cardElements(
       fontFamily: isCode ? FONT_CODE : FONT_SANS,
       color: CARD_TEXT,
       frameId,
-      customData: { atrium: { ...commonMeta, text: rawText } },
+      customData: {
+        atrium: {
+          ...commonMeta,
+          text: rawText,
+          ...(card.kind === "device" ? { device: { frame: card.body.frame ?? "phone" } } : {}),
+        },
+      },
     }),
   ];
 }

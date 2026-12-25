@@ -114,7 +114,9 @@ const KIND_COLORS: Record<string, string> = {
   portal: "#f0c56b",
   chart: "#8ce99a",
   gif: "#f0c56b",
+  sticker: "#f0c56b",
   image: "#f0c56b",
+  device: "#6fc7e8",
   diagram: "#8ce99a",
   frame: "#8a8a9c",
   "file/pdf": "#9fb3c8",
@@ -486,6 +488,15 @@ function mediaPlaceholder(
     }
     return parts.join("");
   }
+  if (card.kind === "sticker") {
+    parts.push(
+      `<circle cx="${round(innerX + 22)}" cy="${round(innerY + 14)}" r="9" fill="#2a3648" stroke="#f0c56b" stroke-width="1.5"/>`,
+      `<text x="${round(innerX + 40)}" y="${round(innerY + 18)}" font-family="sans-serif" font-size="11" font-weight="700" fill="#cfd8e6">STICKER</text>`,
+    );
+    const label = caption || filename;
+    if (label) parts.push(placeholderLabel(label.slice(0, 40), innerX, innerY + 46, "#9aa6b8"));
+    return parts.join("");
+  }
   // file/pdf and any other media fallback
   const isPdf = mime === "application/pdf" || card.kind === "file/pdf";
   const badge = isPdf ? "PDF" : "FILE";
@@ -604,10 +615,13 @@ function cardMarkup(
   }
   const assetId = bodyAssetId(card);
   const asset = assetId ? assets.get(assetId) : undefined;
-  if ((card.kind === "gif" || card.kind === "image") && assetId) {
+  if ((card.kind === "gif" || card.kind === "image" || card.kind === "sticker") && assetId) {
     if (asset) {
       let uri: string | null = null;
-      if (asset.mime === "image/gif" || (card.kind === "gif" && asset.mime.startsWith("image/"))) {
+      if (
+        asset.mime === "image/gif" ||
+        ((card.kind === "gif" || card.kind === "sticker") && asset.mime.startsWith("image/"))
+      ) {
         const frame = gifFirstFramePng(asset.bytes);
         if (frame) uri = svgDataUriForFrame(frame.png);
       } else if (asset.mime.startsWith("image/")) {
@@ -691,6 +705,47 @@ function cardMarkup(
     parts.push(
       `<text x="${round(innerX)}" y="${round(linkY)}" font-family="sans-serif" font-size="12" fill="#f0c56b">${escapeXml(targetTitle ? `Open board → ${targetTitle}` : "Open board →")}</text>`,
     );
+    return parts.join("");
+  }
+  if (card.kind === "device") {
+    const frame =
+      card.body?.frame === "tablet" || card.body?.frame === "desktop" ? card.body.frame : "phone";
+    const bezel = frame === "desktop" ? 6 : 8;
+    const screenX = innerX + bezel;
+    const screenY = innerY + bezel + (frame === "phone" ? 10 : 0);
+    const screenW = Math.max(12, innerW - bezel * 2);
+    const screenH = Math.max(12, innerH - bezel * 2 - (frame === "phone" ? 10 : 0));
+    parts.push(
+      `<g data-device-frame="${frame}">`,
+      `<rect x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" rx="${frame === "phone" ? 18 : frame === "tablet" ? 12 : 6}" fill="#0b0b10" stroke="#4b5568" stroke-width="2"/>`,
+    );
+    if (frame === "phone") {
+      parts.push(
+        `<rect x="${round(innerX + innerW / 2 - 16)}" y="${round(innerY + 4)}" width="32" height="4" rx="2" fill="#4b5568"/>`,
+      );
+    } else if (frame === "desktop") {
+      parts.push(
+        `<circle cx="${round(innerX + 12)}" cy="${round(innerY + 8)}" r="2" fill="#6fc7e8"/>`,
+        `<circle cx="${round(innerX + 20)}" cy="${round(innerY + 8)}" r="2" fill="#4b5568"/>`,
+        `<circle cx="${round(innerX + 28)}" cy="${round(innerY + 8)}" r="2" fill="#4b5568"/>`,
+      );
+    }
+    parts.push(
+      `<rect x="${round(screenX)}" y="${round(screenY)}" width="${round(screenW)}" height="${round(screenH)}" rx="${frame === "phone" ? 12 : 4}" fill="#141a24" stroke="#2a3648" stroke-width="1"/>`,
+    );
+    const deviceLines = title
+      ? wrapText(
+          title,
+          Math.max(6, Math.floor((screenW - 12) / 7.2)),
+          Math.max(1, Math.floor((screenH - 8) / 17)),
+        )
+      : [];
+    deviceLines.forEach((line, index) => {
+      parts.push(
+        `<text x="${round(screenX + 6)}" y="${round(screenY + 18 + index * 17)}" font-family="sans-serif" font-size="12" fill="#eef2f8">${escapeXml(line)}</text>`,
+      );
+    });
+    parts.push("</g>");
     return parts.join("");
   }
   const lines = title

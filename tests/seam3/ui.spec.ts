@@ -363,6 +363,7 @@ test("inserts every text card kind from the menu and renders each board form", a
     ["Heading", /^Heading card: Heading/],
     ["Code", /^Code card: const answer = 42;/],
     ["Table", /^Table card: Item/],
+    ["Device", /^Device card: Device screen/],
   ] as const;
   for (const [label, cardName] of kinds) {
     await page.getByRole("button", { name: "Insert card" }).click();
@@ -379,4 +380,59 @@ test("inserts every text card kind from the menu and renders each board form", a
   await expect(table).toBeVisible();
   await expect(table.getByRole("cell", { name: "Plan", exact: true })).toBeVisible();
   await expect(page.getByText("https://example.com")).toBeVisible();
+});
+
+test("renders device-frame cards as dark device frames and switches frame variants in the inspector", async ({
+  page,
+}) => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  await page.goto(open.url.toString());
+  await expect(page.getByRole("heading", { name: "This board is empty" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Insert card" }).click();
+  await page
+    .getByRole("menu", { name: "Insert card" })
+    .getByRole("menuitem", { name: "Device", exact: true })
+    .click();
+  const card = page.getByRole("article", { name: /^Device card: Device screen/ });
+  await expect(card).toBeVisible();
+  const frame = card.locator(".deviceFrame");
+  await expect(frame).toHaveAttribute("data-device-frame", "phone");
+  await expect(frame.locator(".deviceBezel")).toBeVisible();
+
+  await card.dblclick();
+  const editor = page.getByRole("textbox", { name: "Edit device text" });
+  await expect(editor).toBeVisible();
+  await editor.fill("Checkout screen");
+  const saveText = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname.startsWith("/api/cards/") &&
+      response.ok(),
+  );
+  await editor.press("Enter");
+  await saveText;
+  const editedCard = page.getByRole("article", { name: /^Device card: Checkout screen/ });
+  await expect(editedCard).toBeVisible();
+  const editedFrame = editedCard.locator(".deviceFrame");
+
+  const inspector = page.getByLabel("Card inspector");
+  await expect(inspector).toBeVisible();
+  const frameSelect = inspector.getByLabel("Device frame");
+  const saveFrame = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname.startsWith("/api/cards/") &&
+      response.ok(),
+  );
+  await frameSelect.selectOption("tablet");
+  await saveFrame;
+  await expect(editedFrame).toHaveAttribute("data-device-frame", "tablet");
+  await expect(page.getByText("Checkout screen", { exact: true })).toBeVisible();
+
+  await page.reload();
+  const reloaded = page.getByRole("article", { name: /^Device card: Checkout screen/ });
+  await expect(reloaded).toBeVisible();
+  await expect(reloaded.locator(".deviceFrame")).toHaveAttribute("data-device-frame", "tablet");
 });

@@ -54,8 +54,9 @@ for a Garden export. Native diagrams use generated Mermaid; read-only Mermaid ty
 
 ## What the static renders include
 
-- Cards: text forms, code blocks, tables, Portals (with target Board title), Frames as
-  dashed containers, Chart cards (bar, line and pie from inline data), image previews and
+- Cards: text forms, device-frame Cards (`phone`, `tablet` or `desktop` bezel around inline
+  text), code blocks, tables, Portals (with target Board title), Frames as dashed containers,
+  Chart cards (bar, line and pie from inline data), image previews, sticker Cards and
   GIF first frames, and media placeholders for video, voice/audio and PDF/files.
 - Board card edges: labels, solid/dashed lines and arrow direction.
 - Diagrams: shape nodes (box, diamond, pill, cylinder, document, cloud), icon nodes using

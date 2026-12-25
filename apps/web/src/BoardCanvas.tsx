@@ -301,7 +301,12 @@ export function BoardCanvas() {
     }
     void useAtrium.getState().createCard({
       kind,
-      body: kind === "chart" ? cloneChartData(DEFAULT_CHART_DATA) : { text: meta.defaultText },
+      body:
+        kind === "chart"
+          ? cloneChartData(DEFAULT_CHART_DATA)
+          : kind === "device"
+            ? { text: meta.defaultText, frame: "phone" }
+            : { text: meta.defaultText },
       x: position.x,
       y: position.y,
       w: meta.defaultW,

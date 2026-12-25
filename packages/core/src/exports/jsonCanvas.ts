@@ -150,9 +150,14 @@ function cardNode(
     }
     return { ...base, type: "text", text: card.body.text ?? "", atrium };
   }
+  if (card.kind === "device") {
+    atrium.device = { frame: card.body.frame ?? "phone" };
+    return { ...base, type: "text", text: textForCard(card), atrium };
+  }
   if (
     card.kind === "image" ||
     card.kind === "gif" ||
+    card.kind === "sticker" ||
     card.kind === "voice" ||
     card.kind === "video" ||
     card.kind === "file/pdf"

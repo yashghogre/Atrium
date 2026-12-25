@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   callCreateBoard,
@@ -995,4 +995,85 @@ test("create_nodes and update_nodes carry Frame membership and Portal targets th
   });
   expect(badNest.isError).toBe(true);
   expect(badNest.error?.code).toBe("invalid");
+});
+
+test("MCP create_nodes and update_nodes support sticker and device-frame cards", async () => {
+  const garden = ws.initGarden("alpha");
+  const gifBytes = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+  writeFileSync(path.join(garden.dir, "sticker.gif"), gifBytes);
+  session = await connectMcp(ws, { cwd: garden.dir, clientName: "Card Kinds Agent" });
+  const boards = await callListBoards(session);
+  const map = boards.result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const created = await callTool<{
+    cards: Array<{
+      id: string;
+      kind: string;
+      body: { text?: string; asset_id?: string; filename?: string; frame?: string };
+      rev: number;
+    }>;
+  }>(session, "create_nodes", {
+    board_id: map.id,
+    nodes: [
+      { kind: "sticker", file_path: "sticker.gif", caption: "Pack sticker" },
+      { kind: "device", body: { text: "Tablet screen", frame: "tablet" } },
+    ],
+  });
+  expect(created.isError).toBe(false);
+  const [sticker, device] = created.result?.cards ?? [];
+  if (!sticker || !device) throw new Error("Expected sticker and device cards");
+  expect(sticker).toMatchObject({
+    kind: "sticker",
+    body: { text: "Pack sticker", filename: "sticker.gif" },
+    rev: 1,
+  });
+  expect(typeof sticker.body.asset_id).toBe("string");
+  expect(device).toMatchObject({
+    kind: "device",
+    body: { text: "Tablet screen", frame: "tablet" },
+    rev: 1,
+  });
+
+  const deviceUpdate = await callTool<{
+    cards: Array<{ body: { text?: string; frame?: string }; rev: number }>;
+  }>(session, "update_nodes", {
+    nodes: [{ id: device.id, patch: { body: { frame: "desktop" } }, expected_rev: 1 }],
+  });
+  expect(deviceUpdate.isError).toBe(false);
+  expect(deviceUpdate.result?.cards[0]).toMatchObject({
+    body: { text: "Tablet screen", frame: "desktop" },
+    rev: 2,
+  });
+  const badFrame = await callTool(session, "update_nodes", {
+    nodes: [{ id: device.id, patch: { body: { frame: "watch" } }, expected_rev: 2 }],
+  });
+  expect(badFrame.isError).toBe(true);
+  expect(badFrame.error?.code).toBe("invalid");
+
+  const stickerUpdate = await callTool<{
+    cards: Array<{ body: { text?: string; asset_id?: string; filename?: string } }>;
+  }>(session, "update_nodes", {
+    nodes: [{ id: sticker.id, patch: { body: { text: "Edited sticker" } }, expected_rev: 1 }],
+  });
+  expect(stickerUpdate.isError).toBe(false);
+  expect(stickerUpdate.result?.cards[0]?.body).toMatchObject({
+    text: "Edited sticker",
+    asset_id: sticker.body.asset_id,
+    filename: "sticker.gif",
+  });
+
+  const fetched = await callTool<{
+    kind: string;
+    body: { text?: string; frame?: string };
+  }>(session, "get_node", { id: device.id });
+  expect(fetched.isError).toBe(false);
+  expect(fetched.result).toMatchObject({
+    kind: "device",
+    body: { text: "Tablet screen", frame: "desktop" },
+  });
+  const fetchedSticker = await callTool<{ media?: { mime: string } | null }>(session, "get_node", {
+    id: sticker.id,
+  });
+  expect(fetchedSticker.result?.media?.mime).toBe("image/gif");
 });

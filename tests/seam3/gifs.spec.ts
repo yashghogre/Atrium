@@ -90,7 +90,7 @@ test("settings key entry and pack opt-in feed the GIF picker; pack and online pi
   await heartButton.click();
   await expect(packPicker).toBeHidden();
 
-  const packCard = page.getByRole("article", { name: /^GIF card: heart\.gif/ });
+  const packCard = page.getByRole("article", { name: /^Sticker card: heart\.gif/ });
   await expect(packCard).toBeVisible();
   await expect(packCard.locator("img")).toHaveAttribute("src", /^blob:/);
   await expect
@@ -132,7 +132,7 @@ test("settings key entry and pack opt-in feed the GIF picker; pack and online pi
   await expect(failingPicker).toBeHidden();
 
   await page.reload();
-  await expect(page.getByRole("article", { name: /^GIF card: heart\.gif/ })).toBeVisible();
+  await expect(page.getByRole("article", { name: /^Sticker card: heart\.gif/ })).toBeVisible();
   const persistedOnline = page.getByRole("article", { name: /^GIF card: cat-1\.gif/ });
   await expect(persistedOnline).toBeVisible();
   await expect(persistedOnline.locator("img")).toHaveAttribute("src", /^blob:/);

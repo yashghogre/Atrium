@@ -46,7 +46,7 @@ const ACCENTS: Record<string, string> = {
 };
 const DIAGRAM_INSET_X = 12;
 const DIAGRAM_INSET_Y = 30;
-const MEDIA_CARD_KINDS = new Set(["image", "gif", "voice", "video", "file/pdf"]);
+const MEDIA_CARD_KINDS = new Set(["image", "gif", "sticker", "voice", "video", "file/pdf"]);
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;

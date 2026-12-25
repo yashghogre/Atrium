@@ -403,3 +403,75 @@ test("rejects invalid uploads, malformed Asset ids and media Cards that referenc
   expect(unknownGarden.status).toBe(404);
   expect(unknownGarden.body.error.code).toBe("not_found");
 });
+
+test("sticker Cards are media-backed like GIF and image Cards", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boardId = await mapBoardId(open, garden);
+  const gifBytes = new Uint8Array(Buffer.from(GIF_B64, "base64"));
+  const gif = await uploadBytes(open, garden.id, gifBytes, {
+    mime: "image/gif",
+    filename: "heart.gif",
+  });
+  expect(gif.status).toBe(201);
+  const gifHash = gif.body.asset.id;
+
+  const created = await ws.api<{
+    cards: Array<{
+      id: string;
+      kind: string;
+      body: { text: string; asset_id?: string; filename?: string };
+      rev: number;
+    }>;
+  }>(open, `/api/boards/${boardId}/cards`, {
+    method: "POST",
+    body: {
+      cards: [
+        {
+          kind: "sticker",
+          body: { asset_id: gifHash, filename: "heart.gif", text: "Pixel heart" },
+          x: 40,
+          y: 60,
+        },
+      ],
+    },
+  });
+  expect(created.status).toBe(201);
+  const sticker = created.body.cards[0];
+  if (!sticker) throw new Error("Expected sticker card");
+  expect(sticker).toMatchObject({
+    kind: "sticker",
+    body: { text: "Pixel heart", asset_id: gifHash, filename: "heart.gif" },
+    rev: 1,
+  });
+  const updated = await ws.api<{
+    card: {
+      kind: string;
+      body: { text: string; asset_id?: string; filename?: string };
+      rev: number;
+    };
+  }>(open, `/api/cards/${sticker.id}`, {
+    method: "PATCH",
+    body: { patch: { body: { text: "Updated sticker" } }, expected_rev: 1 },
+  });
+  expect(updated.status).toBe(200);
+  expect(updated.body.card).toMatchObject({
+    kind: "sticker",
+    body: { text: "Updated sticker", asset_id: gifHash, filename: "heart.gif" },
+    rev: 2,
+  });
+  const fetched = await ws.api<{
+    card: { kind: string; body: { text: string; asset_id?: string } };
+  }>(open, `/api/cards/${sticker.id}`);
+  expect(fetched.status).toBe(200);
+  expect(fetched.body.card).toMatchObject({
+    kind: "sticker",
+    body: { text: "Updated sticker", asset_id: gifHash },
+  });
+  const missingAsset = await ws.api<ApiErrorBody>(open, `/api/boards/${boardId}/cards`, {
+    method: "POST",
+    body: { cards: [{ kind: "sticker", body: { asset_id: "0".repeat(64) } }] },
+  });
+  expect(missingAsset.status).toBe(404);
+  expect(missingAsset.body.error.code).toBe("not_found");
+});

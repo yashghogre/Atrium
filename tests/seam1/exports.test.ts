@@ -1594,3 +1594,100 @@ test("exports Visio and PowerPoint packages with rendered single-frame PNG pages
   const sequencePptx = readZipEntries(sequencePptxRes.bytes);
   expectPngMedia(zipEntryBytes(sequencePptx, "ppt/media/image1.png"), 200);
 });
+
+test("sticker and device-frame cards render and export across static and structured formats", async () => {
+  const garden = ws.initGarden("Kinds Garden");
+  const open = await ws.open("Kinds Garden");
+  const boards = await ws.api<{ boards: BoardDto[] }>(open, `/api/gardens/${garden.id}/boards`);
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const heart = await uploadAsset(open, garden.id, HEART_GIF, "image/gif", "heart.gif");
+  const sticker = await createCard(open, map.id, {
+    kind: "sticker",
+    body: { asset_id: heart.id, filename: "heart.gif", text: "Pixel sticker" },
+    x: 40,
+    y: 60,
+    w: 180,
+    h: 180,
+  });
+  const device = await createCard(open, map.id, {
+    kind: "device",
+    body: { text: "Device screen text", frame: "desktop" },
+    x: 280,
+    y: 60,
+    w: 280,
+    h: 420,
+  });
+
+  const svgRes = await fetchBinary(open, `/api/boards/${map.id}/export/svg`);
+  expect(svgRes.status).toBe(200);
+  const svg = decode(svgRes.bytes);
+  expect(svg).toContain('data-card-kind="sticker"');
+  expect(svg).toContain('data-card-kind="device"');
+  expect(svg).toContain('data-device-frame="desktop"');
+  expect(svg).toContain("Device screen text");
+  expect(svg).toContain("data:image/png;base64,");
+  expect(svg).not.toContain("data:image/gif");
+  const pngRes = await fetchBinary(open, `/api/boards/${map.id}/export/png`);
+  expect(pngRes.status).toBe(200);
+  expect(Array.from(pngRes.bytes.subarray(0, 8))).toEqual(PNG_SIGNATURE);
+
+  const mdRes = await fetchBinary(open, `/api/boards/${map.id}/export/md`);
+  expect(mdRes.status).toBe(200);
+  const md = decode(mdRes.bytes);
+  expect(md).toContain("- **Kind**: `sticker`");
+  expect(md).toContain("- **Media kind**: `sticker`");
+  expect(md).toContain(`atrium-asset:${heart.id}`);
+  expect(md).toContain("- **Kind**: `device`");
+  expect(md).toContain("- **Device frame**: `desktop`");
+  expect(md).toContain("Device screen text");
+
+  const canvasRes = await fetchBinary(open, `/api/boards/${map.id}/export/canvas`);
+  expect(canvasRes.status).toBe(200);
+  const canvas = JSON.parse(decode(canvasRes.bytes)) as {
+    nodes: Array<{
+      id: string;
+      type: string;
+      text?: string;
+      file?: string;
+      atrium?: Record<string, unknown>;
+    }>;
+  };
+  const stickerNode = canvas.nodes.find((node) => node.id === sticker.id);
+  expect(stickerNode?.type).toBe("file");
+  expect(stickerNode?.file).toBe(`atrium-asset://${heart.id}`);
+  expect((stickerNode?.atrium?.media as { asset_id?: string } | undefined)?.asset_id).toBe(
+    heart.id,
+  );
+  const deviceNode = canvas.nodes.find((node) => node.id === device.id);
+  expect(deviceNode?.type).toBe("text");
+  expect(deviceNode?.text).toContain("Device screen text");
+  expect(deviceNode?.atrium?.device).toEqual({ frame: "desktop" });
+
+  const excalidrawRes = await fetchBinary(open, `/api/boards/${map.id}/export/excalidraw`);
+  expect(excalidrawRes.status).toBe(200);
+  const scene = JSON.parse(decode(excalidrawRes.bytes)) as {
+    elements: Array<{
+      id: string;
+      type: string;
+      text?: string;
+      customData?: { atrium?: Record<string, unknown> };
+    }>;
+  };
+  const stickerText = scene.elements.find((element) => element.id === `${sticker.id}-text`);
+  expect(stickerText?.text).toContain("STICKER");
+  expect(stickerText?.text).toContain("heart.gif");
+  expect((stickerText?.customData?.atrium?.media as { assetId: string } | undefined)?.assetId).toBe(
+    heart.id,
+  );
+  const deviceText = scene.elements.find((element) => element.id === `${device.id}-text`);
+  expect(deviceText?.text).toContain("Device screen text");
+  expect(deviceText?.customData?.atrium?.device).toEqual({ frame: "desktop" });
+
+  const drawioRes = await fetchBinary(open, `/api/boards/${map.id}/export/drawio`);
+  expect(drawioRes.status).toBe(200);
+  const cells = cellMap(decode(drawioRes.bytes));
+  expect(cells.get(sticker.id)?.attrs.value).toContain("STICKER");
+  expect(cells.get(sticker.id)?.attrs.value).toContain("heart.gif");
+  expect(cells.get(device.id)?.attrs.value).toContain("Device screen text");
+});

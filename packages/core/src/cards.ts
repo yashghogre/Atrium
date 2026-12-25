@@ -51,7 +51,7 @@ export type TextCardKind = (typeof TEXT_CARD_KINDS)[number];
 /** Frame Cards group Cards; the tracker Template creates them as status columns. */
 export const FRAME_CARD_KIND = "frame" as const;
 
-export const MEDIA_CARD_KINDS = ["image", "gif", "voice", "video", "file/pdf"] as const;
+export const MEDIA_CARD_KINDS = ["image", "gif", "sticker", "voice", "video", "file/pdf"] as const;
 export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
 
 /** Frames group Cards on one Board; Portals jump to another Board. */
@@ -63,12 +63,19 @@ export const CHART_CARD_KIND = "chart" as const;
 /** Diagram Cards pair a `diagrams` row with a native typed graph. */
 export const DIAGRAM_CARD_KIND = "diagram" as const;
 
+/** Device-frame Cards hold inline text and a frame variant. */
+export const DEVICE_CARD_KIND = "device" as const;
+export const DEVICE_FRAMES = ["phone", "tablet", "desktop"] as const;
+export type DeviceFrame = (typeof DEVICE_FRAMES)[number];
+export const DEFAULT_DEVICE_FRAME: DeviceFrame = "phone";
+
 export const CARD_KINDS = [
   ...TEXT_CARD_KINDS,
   ...MEDIA_CARD_KINDS,
   ...EXTRA_CARD_KINDS,
   CHART_CARD_KIND,
   DIAGRAM_CARD_KIND,
+  DEVICE_CARD_KIND,
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
@@ -91,12 +98,14 @@ export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   chart: { w: 360, h: 260 },
   image: { w: 320, h: 240 },
   gif: { w: 320, h: 240 },
+  sticker: { w: 200, h: 200 },
   voice: { w: 320, h: 150 },
   video: { w: 360, h: 240 },
   "file/pdf": { w: 300, h: 180 },
   frame: { w: 420, h: 300 },
   portal: { w: 280, h: 120 },
   diagram: { w: 640, h: 420 },
+  device: { w: 280, h: 420 },
 };
 
 export interface CardBody {
@@ -114,6 +123,8 @@ export interface CardBody {
   rows?: ChartRow[];
   /** Native diagram type for Diagram Cards (the graph itself lives in the diagrams table). */
   diagram_type?: DiagramType;
+  /** Device-frame variant for Device Cards. */
+  frame?: DeviceFrame;
 }
 
 export interface CardBodyInput {
@@ -124,6 +135,7 @@ export interface CardBodyInput {
   chartType?: ChartType;
   columns?: [string, string];
   rows?: ChartRow[];
+  frame?: DeviceFrame;
 }
 
 export type CardStyle = Record<string, unknown>;
@@ -288,6 +300,23 @@ const cardBodyPatchSchema = cardBodySchema.refine(
   { message: "At least one body field is required." },
 );
 
+const deviceBodyCreateSchema = z
+  .object({
+    text: z.string().max(100_000).optional(),
+    frame: z.enum(DEVICE_FRAMES).optional(),
+  })
+  .strict();
+
+const deviceBodyPatchSchema = z
+  .object({
+    text: z.string().max(100_000).optional(),
+    frame: z.enum(DEVICE_FRAMES).optional(),
+  })
+  .strict()
+  .refine((body) => body.text !== undefined || body.frame !== undefined, {
+    message: "At least one body field is required.",
+  });
+
 const mediaBodyCreateSchema = z
   .object({
     asset_id: z.string().regex(ASSET_ID_RE),
@@ -355,10 +384,20 @@ const chartCardCreateSchema = z
   })
   .strict();
 
+const deviceCardCreateSchema = z
+  .object({
+    kind: z.literal(DEVICE_CARD_KIND),
+    body: deviceBodyCreateSchema.optional(),
+    ...geometryFields,
+    ...propertyFields,
+  })
+  .strict();
+
 const cardCreateSchema = z.union([
   textCardCreateSchema,
   mediaCardCreateSchema,
   chartCardCreateSchema,
+  deviceCardCreateSchema,
 ]);
 
 const cardPatchSchema = z
@@ -491,6 +530,12 @@ export function toCardDto(row: CardRow): CardDto {
   if (kind === DIAGRAM_CARD_KIND) {
     cardBody.diagram_type =
       typeof body.diagram_type === "string" ? (body.diagram_type as DiagramType) : "flowchart";
+  }
+  if (kind === DEVICE_CARD_KIND) {
+    cardBody.frame =
+      typeof body.frame === "string" && (DEVICE_FRAMES as readonly string[]).includes(body.frame)
+        ? (body.frame as DeviceFrame)
+        : DEFAULT_DEVICE_FRAME;
   }
   return {
     id: row.id,
@@ -652,6 +697,12 @@ export function createCardsInTransaction(
         text: mediaBody.text ?? "",
         asset_id: mediaBody.asset_id,
         ...(mediaBody.filename ? { filename: mediaBody.filename } : {}),
+      };
+    } else if (input.kind === DEVICE_CARD_KIND) {
+      const deviceBody = parseOrThrow(deviceBodyCreateSchema, input.body ?? {}, "body");
+      body = {
+        text: deviceBody.text ?? "",
+        frame: deviceBody.frame ?? DEFAULT_DEVICE_FRAME,
       };
     } else {
       if (bodyInput?.target_board_id !== undefined) {
@@ -836,6 +887,15 @@ export function updateCardsInTransaction(
       body = {
         text: patchBody?.text ?? existing.body.text,
         diagram_type: existing.body.diagram_type,
+      };
+    } else if (row.kind === DEVICE_CARD_KIND) {
+      const patchBody =
+        patchBodyInput !== undefined
+          ? parseOrThrow(deviceBodyPatchSchema, patchBodyInput, "body")
+          : undefined;
+      body = {
+        text: patchBody?.text ?? existing.body.text ?? "",
+        frame: patchBody?.frame ?? existing.body.frame ?? DEFAULT_DEVICE_FRAME,
       };
     } else {
       if (patchBodyInput?.target_board_id !== undefined) {

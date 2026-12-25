@@ -367,6 +367,25 @@ export function TextCard({ card }: { card: Card }) {
     : media
       ? (card.body.text ?? "") || card.body.filename || ""
       : (card.body.text ?? "");
+  const editor = (
+    <textarea
+      ref={editorRef}
+      className="cardEditor"
+      aria-label={`Edit ${meta.label.toLowerCase()} text`}
+      value={draft}
+      spellCheck={false}
+      onChange={(event) => {
+        draftRef.current = event.target.value;
+        setDraft(event.target.value);
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onBlur={() => void commitEdit()}
+      onKeyDown={onEditorKeyDown}
+    />
+  );
+  const deviceFrame = card.body.frame ?? "phone";
 
   return (
     <article
@@ -397,23 +416,17 @@ export function TextCard({ card }: { card: Card }) {
           <MediaBody card={card} />
         ) : chartData ? (
           <ChartSvg data={chartData} />
+        ) : card.kind === "device" ? (
+          <div className={`deviceFrame deviceFrame-${deviceFrame}`} data-device-frame={deviceFrame}>
+            <div className="deviceBezel">
+              <span className="deviceNotch" aria-hidden="true" />
+              <div className="deviceScreen">
+                {editing ? editor : <CardText kind={card.kind} text={card.body.text ?? ""} />}
+              </div>
+            </div>
+          </div>
         ) : editing ? (
-          <textarea
-            ref={editorRef}
-            className="cardEditor"
-            aria-label={`Edit ${meta.label.toLowerCase()} text`}
-            value={draft}
-            spellCheck={false}
-            onChange={(event) => {
-              draftRef.current = event.target.value;
-              setDraft(event.target.value);
-            }}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onBlur={() => void commitEdit()}
-            onKeyDown={onEditorKeyDown}
-          />
+          editor
         ) : (
           <CardText kind={card.kind} text={card.body.text ?? ""} />
         )}

@@ -257,7 +257,7 @@ export function GifPicker({
       setBusy(false);
       return;
     }
-    const meta = kindMeta("gif");
+    const meta = kindMeta("sticker");
     const position = getPlacement(meta.defaultW, meta.defaultH);
     const error = await addGifFromPack(item.id, position.x, position.y);
     setBusy(false);

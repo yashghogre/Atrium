@@ -232,6 +232,28 @@ function NumberField({
   );
 }
 
+function DeviceFrameField({ card }: { card: Card }) {
+  const frame = card.body.frame ?? "phone";
+  return (
+    <label className="inspectorField">
+      <span>Device frame</span>
+      <select
+        aria-label="Device frame"
+        value={frame}
+        onChange={(event) => {
+          void useAtrium.getState().saveCardPatch(card.id, {
+            body: { frame: event.target.value as "phone" | "tablet" | "desktop" },
+          });
+        }}
+      >
+        <option value="phone">Phone</option>
+        <option value="tablet">Tablet</option>
+        <option value="desktop">Desktop</option>
+      </select>
+    </label>
+  );
+}
+
 function AccentField({ card }: { card: Card }) {
   const accent = cardAccent(card.style);
   return (
@@ -278,6 +300,7 @@ function InspectorPanel({ card, frames }: { card: Card; frames: Card[] }) {
       </header>
       <div className="inspectorBody">
         {card.kind === "chart" ? <ChartFields card={card} /> : null}
+        {card.kind === "device" ? <DeviceFrameField card={card} /> : null}
         <StatusField card={card} />
         <TagsField card={card} />
         <fieldset className="inspectorGroup">

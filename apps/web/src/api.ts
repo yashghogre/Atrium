@@ -23,7 +23,8 @@ export interface Board {
   updated_at: string;
 }
 
-export type MediaCardKind = "image" | "gif" | "voice" | "video" | "file/pdf";
+export type MediaCardKind = "image" | "gif" | "sticker" | "voice" | "video" | "file/pdf";
+export type DeviceFrame = "phone" | "tablet" | "desktop";
 
 export type ChartType = "bar" | "line" | "pie";
 
@@ -142,6 +143,7 @@ export type CardKind =
   | "portal"
   | "chart"
   | "diagram"
+  | "device"
   | MediaCardKind;
 
 export type CardStatus = "todo" | "in progress" | "blocked" | "done";
@@ -155,6 +157,7 @@ export interface CardBody {
   columns?: [string, string];
   rows?: ChartRow[];
   diagram_type?: DiagramType;
+  frame?: DeviceFrame;
 }
 
 export interface CardBodyPatch {
@@ -165,6 +168,7 @@ export interface CardBodyPatch {
   chartType?: ChartType;
   columns?: [string, string];
   rows?: ChartRow[];
+  frame?: DeviceFrame;
 }
 
 export interface AssetMeta {

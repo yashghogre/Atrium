@@ -194,15 +194,16 @@ export const useAtrium = create<AtriumState>((set, get) => {
   }
 
   async function addGifCard(
+    cardKind: "gif" | "sticker",
     asset: AssetMeta,
     x: number,
     y: number,
     preferredFilename?: string,
   ): Promise<string | null> {
-    const meta = kindMeta("gif");
+    const meta = kindMeta(cardKind);
     const filename = preferredFilename ?? asset.filename;
     const created = await get().createCard({
-      kind: "gif",
+      kind: cardKind,
       body: {
         text: "",
         asset_id: asset.id,
@@ -747,7 +748,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
           `/api/gardens/${encodeURIComponent(gardenId)}/gif-pack/${encodeURIComponent(itemId)}/cache`,
           { method: "POST" },
         );
-        return await addGifCard(payload.asset, x, y);
+        return await addGifCard("sticker", payload.asset, x, y);
       } catch (error) {
         const message = errorMessage(error);
         reportCardError(`Couldn't add the GIF: ${message}`);
@@ -767,7 +768,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
             body: { source: { providerId: source.id, url: source.url } },
           },
         );
-        return await addGifCard(payload.asset, x, y, `${source.id}.gif`);
+        return await addGifCard("gif", payload.asset, x, y, `${source.id}.gif`);
       } catch (error) {
         const message = errorMessage(error);
         reportCardError(`Couldn't add the GIF: ${message}`);

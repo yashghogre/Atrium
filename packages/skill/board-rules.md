@@ -21,8 +21,9 @@ Atrium vocabulary: a Garden holds fixed Spaces; Spaces hold Boards; Boards hold 
 
 ## Cards
 
-- Card kinds: sticky, note, question, decision, source, link, code, table, frame, heading, portal, chart, image, gif, voice, video, file/pdf, sticker, diagram.
-- Text Cards hold `body.text`. Chart Cards hold inline `{ chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }`. Media Cards hold an `asset_id` into Assets plus a caption (`body.text`) and `filename`. Portal Cards hold `target_board_id`.
+- Card kinds: sticky, note, question, decision, source, link, code, table, frame, heading, portal, chart, image, gif, sticker, voice, video, file/pdf, diagram, device.
+- Text Cards hold `body.text`. Chart Cards hold inline `{ chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }`. Media Cards (including `sticker`) hold an `asset_id` into Assets plus a caption (`body.text`) and `filename`. Portal Cards hold `target_board_id`. Device-frame Cards (`device`) hold inline `body.text` plus a `body.frame` variant: `phone`, `tablet` or `desktop`.
+- Local GIF pack picks create `sticker` Cards; online GIF search picks create `gif` Cards. Both are media Cards backed by Assets.
 - Every Card may carry an optional status: `todo`, `in progress`, `blocked` or `done`.
 - Every Card may carry free-form tags.
 - Every Card may carry a source link: `source_paths` plus the `verified_commit` it was last checked at. Changing a source path clears the old verified commit unless a new one is given.

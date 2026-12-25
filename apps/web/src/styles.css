@@ -1476,6 +1476,7 @@ button {
 /* ---------- media cards ---------- */
 .card-image,
 .card-gif,
+.card-sticker,
 .card-video {
   padding: 10px;
   background: #15151c;
@@ -1484,6 +1485,7 @@ button {
 
 .card-image .cardKicker,
 .card-gif .cardKicker,
+.card-sticker .cardKicker,
 .card-video .cardKicker,
 .card-file-pdf .cardKicker {
   opacity: 0.62;
@@ -1491,8 +1493,109 @@ button {
 }
 
 .card-image .cardBody,
-.card-gif .cardBody {
+.card-gif .cardBody,
+.card-sticker .cardBody {
   overflow: hidden;
+}
+
+/* ---------- device frame cards ---------- */
+.card-device {
+  padding: 10px 12px;
+  background: #121821;
+  border-color: #263247;
+}
+
+.card-device .cardKicker {
+  color: #8fb7e8;
+  opacity: 1;
+}
+
+.card-device .cardBody {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.deviceFrame {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.deviceBezel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 12px 8px 10px;
+  border-radius: 18px;
+  border: 2px solid #4b5568;
+  background: #0b0b10;
+  display: flex;
+}
+
+.deviceFrame-tablet .deviceBezel {
+  padding: 10px;
+  border-radius: 12px;
+}
+
+.deviceFrame-desktop .deviceBezel {
+  padding: 16px 8px 8px;
+  border-radius: 6px;
+}
+
+.deviceNotch {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 30px;
+  height: 4px;
+  margin-left: -15px;
+  border-radius: 2px;
+  background: #4b5568;
+}
+
+.deviceFrame-tablet .deviceNotch {
+  display: none;
+}
+
+.deviceFrame-desktop .deviceNotch {
+  left: 12px;
+  margin-left: 0;
+  background: #6fc7e8;
+}
+
+.deviceScreen {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid #2a3648;
+  background: #141a24;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.deviceFrame-tablet .deviceScreen,
+.deviceFrame-desktop .deviceScreen {
+  border-radius: 4px;
+}
+
+.deviceScreen .cardText {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.deviceScreen .cardEditor {
+  width: 100%;
+  min-height: 100%;
 }
 
 .card-file-pdf {
@@ -1524,6 +1627,11 @@ button {
   border-radius: 9px;
   border: 1px solid #2b2b37;
   background: #0f0f15;
+}
+
+.card-sticker .mediaFrame {
+  border: none;
+  background: transparent;
 }
 
 .mediaImage,

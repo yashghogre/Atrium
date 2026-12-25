@@ -18,7 +18,9 @@ function oneLine(value: string, max = 100): string {
 function cardTitle(card: CardDto): string {
   const text = typeof card.body.text === "string" ? card.body.text : "";
   if (card.kind === "chart") return `${card.body.chartType ?? "bar"} chart`;
-  if (card.kind === "image" && !text) return card.body.filename ?? "Image";
+  if ((card.kind === "image" || card.kind === "sticker") && !text) {
+    return card.body.filename ?? (card.kind === "sticker" ? "Sticker" : "Image");
+  }
   const first = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -163,6 +165,7 @@ function cardSection(
   if (
     card.kind === "image" ||
     card.kind === "gif" ||
+    card.kind === "sticker" ||
     card.kind === "voice" ||
     card.kind === "video" ||
     card.kind === "file/pdf"
@@ -172,6 +175,9 @@ function cardSection(
       lines.push(`- **Transcript**: none in v0.1.0`);
     }
     return lines.join("\n");
+  }
+  if (card.kind === "device") {
+    lines.push(`- **Device frame**: \`${card.body.frame ?? "phone"}\``);
   }
   const text = typeof card.body.text === "string" ? card.body.text : "";
   if (text.length > 0) {

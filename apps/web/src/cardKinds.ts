@@ -3,6 +3,7 @@ import type { CardKind, MediaCardKind } from "./api";
 export const MEDIA_CARD_KINDS: readonly MediaCardKind[] = [
   "image",
   "gif",
+  "sticker",
   "voice",
   "video",
   "file/pdf",
@@ -141,6 +142,16 @@ export const CARD_KINDS: CardKindMeta[] = [
     minH: 160,
   },
   {
+    kind: "device",
+    label: "Device",
+    hint: "Phone, tablet or desktop frame",
+    defaultW: 280,
+    defaultH: 420,
+    defaultText: "Device screen",
+    minW: 180,
+    minH: 200,
+  },
+  {
     kind: "frame",
     label: "Frame",
     hint: "Group cards on this board",
@@ -203,6 +214,16 @@ export const MEDIA_KIND_META: CardKindMeta[] = [
     defaultH: 240,
     defaultText: "",
     minW: 120,
+    minH: 100,
+  },
+  {
+    kind: "sticker",
+    label: "Sticker",
+    hint: "Local GIF pack sticker",
+    defaultW: 200,
+    defaultH: 200,
+    defaultText: "",
+    minW: 100,
     minH: 100,
   },
   {

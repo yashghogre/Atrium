@@ -280,7 +280,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
             }
           }
           const assetIds = new Set<string>();
-          if (card.kind === "gif" || card.kind === "image") {
+          if (card.kind === "gif" || card.kind === "image" || card.kind === "sticker") {
             if (card.body?.asset_id) assetIds.add(card.body.asset_id);
           }
           if (diagramRef?.graph) {
@@ -336,7 +336,10 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
         }
         const assetIds = new Set<string>();
         for (const card of payload.cards) {
-          if ((card.kind === "gif" || card.kind === "image") && card.body?.asset_id) {
+          if (
+            (card.kind === "gif" || card.kind === "image" || card.kind === "sticker") &&
+            card.body?.asset_id
+          ) {
             assetIds.add(card.body.asset_id);
           }
         }

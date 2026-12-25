@@ -577,3 +577,77 @@ test("supports all nine text card kinds and persists each board camera across re
   const inboxAfter = await ws.api<BoardResponse>(reopened, `/api/boards/${inbox.id}`);
   expect(inboxAfter.body.camera).toEqual({ x: 5, y: 6, z: 1.2 });
 });
+
+test("device-frame Cards store inline text, default and update their frame variant, and reject invalid frames", async () => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<BoardsResponse>(open, `/api/gardens/${open.gardenId}/boards`);
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const created = await ws.api<{
+    cards: Array<{
+      id: string;
+      kind: string;
+      body: { text: string; frame?: string };
+      rev: number;
+    }>;
+  }>(open, `/api/boards/${map.id}/cards`, {
+    method: "POST",
+    body: {
+      cards: [
+        {
+          kind: "device",
+          body: { text: "Desktop screen", frame: "desktop" },
+          x: 40,
+          y: 60,
+        },
+        { kind: "device", body: { text: "Default phone" } },
+      ],
+    },
+  });
+  expect(created.status).toBe(201);
+  const [desktop, phone] = created.body.cards;
+  if (!desktop || !phone) throw new Error("Expected two device cards");
+  expect(desktop).toMatchObject({
+    kind: "device",
+    body: { text: "Desktop screen", frame: "desktop" },
+    rev: 1,
+  });
+  expect(phone).toMatchObject({
+    kind: "device",
+    body: { text: "Default phone", frame: "phone" },
+  });
+
+  const updated = await ws.api<{
+    card: { kind: string; body: { text: string; frame?: string }; rev: number };
+  }>(open, `/api/cards/${desktop.id}`, {
+    method: "PATCH",
+    body: { patch: { body: { frame: "tablet" } }, expected_rev: 1 },
+  });
+  expect(updated.status).toBe(200);
+  expect(updated.body.card).toMatchObject({
+    kind: "device",
+    body: { text: "Desktop screen", frame: "tablet" },
+    rev: 2,
+  });
+
+  const badFrame = await ws.api<ApiErrorBody>(open, `/api/cards/${phone.id}`, {
+    method: "PATCH",
+    body: { patch: { body: { frame: "watch" } }, expected_rev: 1 },
+  });
+  expect(badFrame.status).toBe(400);
+  expect(badFrame.body.error.code).toBe("invalid");
+  const badCreate = await ws.api<ApiErrorBody>(open, `/api/boards/${map.id}/cards`, {
+    method: "POST",
+    body: { cards: [{ kind: "device", body: { text: "Bad", frame: "watch" } }] },
+  });
+  expect(badCreate.status).toBe(400);
+  expect(badCreate.body.error.code).toBe("invalid");
+  const fetched = await ws.api<{ card: { body: { text: string; frame?: string } } }>(
+    open,
+    `/api/cards/${desktop.id}`,
+  );
+  expect(fetched.status).toBe(200);
+  expect(fetched.body.card.body).toEqual({ text: "Desktop screen", frame: "tablet" });
+});

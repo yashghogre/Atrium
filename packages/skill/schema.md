@@ -53,7 +53,8 @@
 
 - Text Cards (sticky, note, question, decision, source, link, heading, code, table): `{ text }`.
 - Chart Card: `{ chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }` — exactly two non-empty columns, at least one row, finite numeric values; pie values zero or greater with a positive total.
-- Media Cards (image, gif, voice, video, file/pdf): `{ text (caption), asset_id, filename? }`.
+- Media Cards (image, gif, sticker, voice, video, file/pdf): `{ text (caption), asset_id, filename? }`. Local GIF pack picks create `sticker` Cards; online picks create `gif` Cards.
+- Device-frame Card (`device`): `{ text, frame: "phone" | "tablet" | "desktop" }` — inline content plus a dark device-frame variant; `frame` defaults to `phone`.
 - Frame Card: `{ text }`; member Cards point at it with `parent_id`.
 - Portal Card: `{ text, target_board_id }`.
 - Diagram Card: graph row in `diagrams` (`diagram_type`, `source_lang`, `source_text`, `graph_json`, `theme_json`, `rev`) keyed by the Card id.
