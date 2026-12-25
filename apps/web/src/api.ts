@@ -147,6 +147,7 @@ export interface TemplateSummary {
   temporary: boolean;
   creatable: boolean;
   card_count: number;
+  source: "builtin" | "user";
 }
 
 export class ApiError extends Error {

@@ -18,6 +18,7 @@ import type { Server, ServerWebSocket } from "bun";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 import { handleEdgeRoute } from "./httpEdges";
+import { handleTemplateRoute } from "./httpTemplates";
 
 export interface WsData {
   client: string;
@@ -184,7 +185,15 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       try {
         const body = await readJsonObject(request);
         const detail = createBoard(store, garden.id, body);
-        return json({ board: detail.board, cards: detail.cards }, 201);
+        return json(
+          {
+            board: detail.board,
+            cards: detail.cards,
+            edges: detail.edges,
+            camera: detail.camera,
+          },
+          201,
+        );
       } catch (error) {
         if (error instanceof BoardError) return boardError(error);
         throw error;
@@ -242,6 +251,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (assetResponse) return assetResponse;
   const edgeResponse = await handleEdgeRoute(ctx, request, url);
   if (edgeResponse) return edgeResponse;
+  const templateResponse = await handleTemplateRoute(ctx, request, url);
+  if (templateResponse) return templateResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

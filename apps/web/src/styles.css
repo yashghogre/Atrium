@@ -2037,3 +2037,100 @@ button {
   border-color: var(--accent-border);
   color: #fff;
 }
+
+/* ---------- save board as template dialog ---------- */
+.templateDialogBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 6, 10, 0.66);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.templateDialog {
+  width: min(420px, 100%);
+  background: var(--surface-raised);
+  border: 1px solid var(--menu-border);
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  text-align: left;
+}
+
+.templateDialog h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.templateDialogHint {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+.templateDialog label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: the template dialog styles its own form controls */
+.templateDialog input {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.templateDialog input:focus {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px rgba(140, 233, 154, 0.22);
+}
+
+.templateDialogError {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #ffb3bd;
+}
+
+.templateDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: the template dialog styles its own buttons */
+.templateDialogActions button {
+  border: 1px solid #2b2b35;
+  background: rgba(18, 18, 24, 0.86);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+}
+
+.templateDialogActions button[type="submit"] {
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.templateDialogActions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

@@ -212,7 +212,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     {
       title: "Create board",
       description:
-        "Create a typed Board in Brain or Work from a built-in Template (brain, plan, research, decision, tracker, temporary) with its starter Cards. Optionally set its title, order or temporary flag.",
+        "Create a typed Board in Brain or Work from a built-in Template (brain, plan, research, decision, tracker, temporary) or a user-saved Template (by name or id) with its copied Cards, Frames and edges. Built-in ids are resolved first. Optionally set its title, order or temporary flag.",
       inputSchema: {
         type: z
           .string()
@@ -224,7 +224,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
           .string()
           .optional()
           .describe(
-            "Built-in template id: brain, plan, research, decision, tracker or temporary. Copies its starter Cards.",
+            "Built-in template id: brain, plan, research, decision, tracker or temporary. Or a saved template's id or name; its Cards, Frames, edges, properties and diagram graphs are copied with new ids.",
           ),
         space: z
           .string()

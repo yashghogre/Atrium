@@ -224,7 +224,7 @@ export function getBuiltinTemplate(id: string): BuiltinTemplate | null {
 }
 
 export interface TemplateSummary {
-  id: TemplateId;
+  id: string;
   name: string;
   description: string;
   title: string;
@@ -233,6 +233,7 @@ export interface TemplateSummary {
   temporary: boolean;
   creatable: boolean;
   card_count: number;
+  source: "builtin" | "user";
 }
 
 export function listBuiltinTemplates(): TemplateSummary[] {
@@ -246,5 +247,6 @@ export function listBuiltinTemplates(): TemplateSummary[] {
     temporary: template.temporary,
     creatable: template.creatable,
     card_count: template.cards.length,
+    source: "builtin",
   }));
 }

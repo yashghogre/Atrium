@@ -58,6 +58,10 @@ interface AtriumState {
   selectBoard: (boardId: string) => Promise<void>;
   createBoard: (input: { template: string; space: "brain" | "work" }) => Promise<void>;
   updateBoard: (boardId: string, patch: BoardPatch) => Promise<void>;
+  saveBoardAsTemplate: (
+    boardId: string,
+    name: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   clearActionError: () => void;
   selectCard: (cardId: string | null) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
@@ -165,12 +169,16 @@ export const useAtrium = create<AtriumState>((set, get) => {
   }
 
   async function loadGarden(token: string, gardenId: string): Promise<void> {
-    const [boardsPayload, gardensPayload] = await Promise.all([
+    const [boardsPayload, gardensPayload, templatesPayload] = await Promise.all([
       apiGet<{ garden: Garden; boards: Board[] }>(
         token,
         `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
       ),
       apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
+      apiGet<{ templates: TemplateSummary[] }>(
+        token,
+        `/api/gardens/${encodeURIComponent(gardenId)}/templates`,
+      ),
     ]);
     const boards = boardsPayload.boards;
     const mapBoard = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
@@ -190,6 +198,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     }
     set({
       gardens: gardensPayload.gardens,
+      templates: templatesPayload.templates,
       gardenId,
       boards,
       activeBoard,
@@ -235,14 +244,10 @@ export const useAtrium = create<AtriumState>((set, get) => {
       }
       set({ token });
       try {
-        const [{ gardens }, { templates }] = await Promise.all([
-          apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
-          apiGet<{ templates: TemplateSummary[] }>(token, "/api/templates"),
-        ]);
-        set({ templates });
+        const { gardens } = await apiGet<{ gardens: Garden[] }>(token, "/api/gardens");
         const garden = pickGarden(gardens, requested);
         if (!garden) {
-          set({ gardens: [], loading: false, ready: true, error: null });
+          set({ gardens: [], templates: [], loading: false, ready: true, error: null });
           return;
         }
         await loadGarden(token, garden.id);
@@ -301,24 +306,49 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const gardenId = get().gardenId;
       if (!token || !gardenId) return;
       try {
-        const created = await apiRequest<{ board: Board; cards: Card[] }>(
-          token,
-          `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
-          { method: "POST", body: input },
-        );
+        const created = await apiRequest<{
+          board: Board;
+          cards: Card[];
+          edges?: Edge[];
+          camera?: Camera;
+        }>(token, `/api/gardens/${encodeURIComponent(gardenId)}/boards`, {
+          method: "POST",
+          body: input,
+        });
         const boards = await fetchBoards(token, gardenId);
         set({
           boards,
           activeBoard: created.board,
           cards: created.cards,
-          edges: [],
-          camera: DEFAULT_CAMERA,
+          edges: created.edges ?? [],
+          camera: created.camera ?? DEFAULT_CAMERA,
           selectedCardId: null,
           cardError: null,
           actionError: null,
         });
       } catch (error) {
         set({ actionError: errorMessage(error) });
+      }
+    },
+
+    saveBoardAsTemplate: async (boardId, name) => {
+      const token = get().token;
+      if (!token) return { ok: false, error: "Not connected to a Garden." };
+      try {
+        const payload = await apiRequest<{ template: TemplateSummary }>(
+          token,
+          `/api/boards/${encodeURIComponent(boardId)}/templates`,
+          { method: "POST", body: { name } },
+        );
+        set((state) => ({
+          templates: [
+            ...state.templates.filter((template) => template.id !== payload.template.id),
+            payload.template,
+          ],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: errorMessage(error) };
       }
     },
 
