@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { listCards, parseCamera } from "./cards";
 import { nowMs } from "./clock";
 import { listEdges } from "./edges";
+import { assertGardenWritable } from "./gardenSettings";
 import {
   type Actor,
   boardEvent,
@@ -10,6 +11,7 @@ import {
   type ChangeEventData,
   type ChangeRecord,
   diffOrders,
+  type EntitySnapshot,
   entityItem,
   eventForChange,
   PERSON_ACTOR,
@@ -54,7 +56,7 @@ export class BoardError extends Error {
   }
 }
 
-interface BoardRow {
+export interface BoardRow {
   id: string;
   space: Space;
   type: BoardType;
@@ -295,6 +297,7 @@ export function createBoard(
   actor: Actor = PERSON_ACTOR,
   events?: ChangeEventData[],
 ): BoardCreateResult {
+  assertGardenWritable(store.database);
   expireTemporaryBoards(store, nowMs(), events);
 
   let template: BuiltinTemplate | null = null;
@@ -526,14 +529,18 @@ function spaceLabel(space: Space): string {
  * Temporary, or Keep it. Every accepted edit bumps rev and refreshes a Temporary Board's
  * 7-day activity window. Invalid combinations fail with a structured BoardError.
  */
-export function updateBoard(
-  store: GardenStore,
-  gardenId: string,
-  boardId: string,
-  input: UpdateBoardInput = {},
-  actor: Actor = PERSON_ACTOR,
-  events?: ChangeEventData[],
-): BoardUpdateResult {
+export interface ParsedBoardUpdate {
+  newTitle?: string;
+  nextSpace?: "brain" | "work";
+  order?: number;
+  archiveRequested: boolean;
+  keepRequested: boolean;
+  temporary?: boolean;
+  expectedRev: number;
+}
+
+/** Validate and normalize update_board input before any transaction starts. */
+export function parseUpdateBoardInput(input: UpdateBoardInput = {}): ParsedBoardUpdate {
   let newTitle: string | undefined;
   if (input.title !== undefined) {
     if (typeof input.title !== "string") {
@@ -623,147 +630,197 @@ export function updateBoard(
   if (archiveRequested && nextSpace !== undefined) {
     throw new BoardError("invalid", "space cannot be combined with archive: true.");
   }
+  return {
+    newTitle,
+    nextSpace,
+    order,
+    archiveRequested,
+    keepRequested,
+    temporary: input.temporary as boolean | undefined,
+    expectedRev,
+  };
+}
 
+export interface BoardUpdateApplication {
+  row: BoardRow;
+  summary: string;
+  items: EntitySnapshot[];
+  mutated: boolean;
+  op: "board.update" | "board.archive";
+}
+
+/** Apply a parsed Board update inside the caller's immediate transaction. */
+export function applyBoardUpdateInTransaction(
+  db: Database,
+  boardId: string,
+  parsed: ParsedBoardUpdate,
+  nowMsValue: number,
+  stamp: string,
+): BoardUpdateApplication {
+  const board = readBoardRow(db, boardId);
+  if (!board) throw new BoardError("not_found", `Board ${boardId} was not found.`);
+  if (parsed.expectedRev !== board.rev) {
+    throw new BoardError(
+      "stale_rev",
+      `Board ${boardId} is at rev ${board.rev}; expected rev ${parsed.expectedRev}.`,
+    );
+  }
+
+  const fixedName =
+    board.type === "map" || board.space === "map"
+      ? "Map"
+      : board.type === "inbox" || board.space === "inbox"
+        ? "Inbox"
+        : null;
+  if (fixedName) {
+    throw new BoardError(
+      "invalid",
+      `The ${fixedName} board is fixed in ${fixedName} and cannot be renamed, moved, archived or made temporary.`,
+    );
+  }
+
+  const beforeBoard = snapshotBoard(db, boardId);
+  const op = parsed.archiveRequested ? "board.archive" : "board.update";
+  const finish = (row: BoardRow, summary: string, mutated: boolean): BoardUpdateApplication => {
+    const items: EntitySnapshot[] = [];
+    if (mutated) {
+      const afterBoard = snapshotBoard(db, boardId);
+      const boardItem = entityItem("board", boardId, beforeBoard, afterBoard);
+      if (boardItem) items.push(boardItem);
+    }
+    return { row, summary, items, mutated, op };
+  };
+
+  const { newTitle, nextSpace, order, archiveRequested, keepRequested } = parsed;
+
+  if (board.status === "archived") {
+    if (nextSpace !== undefined || order !== undefined) {
+      throw new BoardError("invalid", "Archived boards stay in Archive; they cannot be moved.");
+    }
+    if (parsed.temporary === true || keepRequested) {
+      throw new BoardError(
+        "invalid",
+        "Archived boards cannot be temporary; Keep applies only to active temporary boards.",
+      );
+    }
+    if (newTitle === undefined) {
+      return finish(board, "Board is already archived; nothing changed.", false);
+    }
+    db.query("UPDATE boards SET title = ?, rev = rev + 1, updated_at = ? WHERE id = ?").run(
+      newTitle,
+      stamp,
+      board.id,
+    );
+    const row = readBoardRow(db, boardId) ?? board;
+    return finish(row, `Renamed archived board to "${newTitle}".`, true);
+  }
+
+  if (archiveRequested) {
+    const title = newTitle ?? board.title;
+    archiveBoardRow(db, board, stamp, title);
+    const row = readBoardRow(db, boardId) ?? board;
+    return finish(row, `Archived board "${title}".`, true);
+  }
+
+  const parts: string[] = [];
+  const title = newTitle ?? board.title;
+  if (newTitle !== undefined) parts.push(`Renamed board to "${newTitle}".`);
+
+  const targetSpace = nextSpace ?? board.space;
+  const moved = targetSpace !== board.space;
+  let targetIds: string[] | null = null;
+  if (moved || order !== undefined) {
+    const existing = spaceBoardIds(db, targetSpace).filter((id) => id !== board.id);
+    const insertAt = order ?? existing.length;
+    if (insertAt > existing.length) {
+      throw new BoardError(
+        "invalid",
+        `order ${insertAt} is out of range for ${targetSpace}; use 0 to ${existing.length}.`,
+      );
+    }
+    const ordered = [...existing];
+    ordered.splice(insertAt, 0, board.id);
+    targetIds = ordered;
+    if (moved && order !== undefined) {
+      parts.push(`Moved board to ${spaceLabel(targetSpace)} at position ${insertAt + 1}.`);
+    } else if (moved) {
+      parts.push(`Moved board to ${spaceLabel(targetSpace)}.`);
+    } else {
+      parts.push(`Reordered board in ${spaceLabel(targetSpace)} to position ${insertAt + 1}.`);
+    }
+  }
+
+  let tempUntil = board.temp_until;
+  const clearedTemp = keepRequested || parsed.temporary === false;
+  if (clearedTemp) {
+    tempUntil = null;
+    parts.push(keepRequested ? "Kept board; temporary flag cleared." : "Temporary flag cleared.");
+  } else if (parsed.temporary === true) {
+    tempUntil = new Date(nowMsValue + TEMP_TTL_MS).toISOString();
+    parts.push("Board is now temporary; it archives after 7 days without activity.");
+  } else if (tempUntil !== null) {
+    tempUntil = new Date(nowMsValue + TEMP_TTL_MS).toISOString();
+    parts.push("Temporary board activity refreshed.");
+  }
+
+  db.query(
+    `UPDATE boards
+        SET title = ?, space = ?, temp_until = ?, rev = rev + 1, updated_at = ?
+      WHERE id = ?`,
+  ).run(title, targetSpace, tempUntil, stamp, board.id);
+
+  const oldSpace = board.space;
+  if (targetIds) writeOrders(db, targetIds);
+  if (moved) writeOrders(db, spaceBoardIds(db, oldSpace));
+
+  const row = readBoardRow(db, boardId) ?? board;
+  return finish(row, parts.length > 0 ? parts.join(" ") : "Board updated.", true);
+}
+
+/**
+ * Update one Board: rename, move/reorder between Brain and Work, archive, set or clear
+ * Temporary, or Keep it. Every accepted edit bumps rev and refreshes a Temporary Board's
+ * 7-day activity window. Invalid combinations fail with a structured BoardError.
+ */
+export function updateBoard(
+  store: GardenStore,
+  gardenId: string,
+  boardId: string,
+  input: UpdateBoardInput = {},
+  actor: Actor = PERSON_ACTOR,
+  events?: ChangeEventData[],
+): BoardUpdateResult {
+  assertGardenWritable(store.database);
+  const parsed = parseUpdateBoardInput(input);
   const now = nowMs();
   expireTemporaryBoards(store, now, events);
 
   const result = withImmediateTransaction(store.database, () => {
     const db = store.database;
-    const board = readBoardRow(db, boardId);
-    if (!board) throw new BoardError("not_found", `Board ${boardId} was not found.`);
-    if (expectedRev !== board.rev) {
-      throw new BoardError(
-        "stale_rev",
-        `Board ${boardId} is at rev ${board.rev}; expected rev ${expectedRev}.`,
-      );
-    }
-
-    const fixedName =
-      board.type === "map" || board.space === "map"
-        ? "Map"
-        : board.type === "inbox" || board.space === "inbox"
-          ? "Inbox"
-          : null;
-    if (fixedName) {
-      throw new BoardError(
-        "invalid",
-        `The ${fixedName} board is fixed in ${fixedName} and cannot be renamed, moved, archived or made temporary.`,
-      );
-    }
-
-    const stamp = new Date(now).toISOString();
     const beforeOrders = captureOrders(db);
-    const beforeBoard = snapshotBoard(db, boardId);
-    const finish = (
-      row: BoardRow,
-      summary: string,
-      mutated: boolean,
-    ): {
-      row: BoardRow;
-      summary: string;
-      change: ChangeRecord | null;
-      event: ChangeEventData | null;
-    } => {
-      if (!mutated) return { row, summary, change: null, event: null };
-      const afterBoard = snapshotBoard(db, boardId);
-      const boardItem = entityItem("board", boardId, beforeBoard, afterBoard);
-      const change = recordChange(db, {
-        actor,
-        op: archiveRequested ? "board.archive" : "board.update",
-        board_id: boardId,
-        node_id: null,
-        patch: {
-          summary,
-          items: boardItem ? [boardItem] : [],
-          orders: diffOrders(beforeOrders, captureOrders(db)),
-        },
-        createdAt: stamp,
-      });
-      return { row, summary, change, event: eventForChange(change) };
-    };
-
-    if (board.status === "archived") {
-      if (nextSpace !== undefined || order !== undefined) {
-        throw new BoardError("invalid", "Archived boards stay in Archive; they cannot be moved.");
-      }
-      if (input.temporary === true || keepRequested) {
-        throw new BoardError(
-          "invalid",
-          "Archived boards cannot be temporary; Keep applies only to active temporary boards.",
-        );
-      }
-      if (newTitle === undefined) {
-        return finish(board, "Board is already archived; nothing changed.", false);
-      }
-      db.query("UPDATE boards SET title = ?, rev = rev + 1, updated_at = ? WHERE id = ?").run(
-        newTitle,
-        stamp,
-        board.id,
-      );
-      const row = readBoardRow(db, boardId) ?? board;
-      return finish(row, `Renamed archived board to "${newTitle}".`, true);
+    const stamp = new Date(now).toISOString();
+    const applied = applyBoardUpdateInTransaction(db, boardId, parsed, now, stamp);
+    if (!applied.mutated) {
+      return {
+        row: applied.row,
+        summary: applied.summary,
+        change: null as ChangeRecord | null,
+        event: null as ChangeEventData | null,
+      };
     }
-
-    if (archiveRequested) {
-      const title = newTitle ?? board.title;
-      archiveBoardRow(db, board, stamp, title);
-      const row = readBoardRow(db, boardId) ?? board;
-      return finish(row, `Archived board "${title}".`, true);
-    }
-
-    const parts: string[] = [];
-    const title = newTitle ?? board.title;
-    if (newTitle !== undefined) parts.push(`Renamed board to "${newTitle}".`);
-
-    const targetSpace = nextSpace ?? board.space;
-    const moved = targetSpace !== board.space;
-    let targetIds: string[] | null = null;
-    if (moved || order !== undefined) {
-      const existing = spaceBoardIds(db, targetSpace).filter((id) => id !== board.id);
-      const insertAt = order ?? existing.length;
-      if (insertAt > existing.length) {
-        throw new BoardError(
-          "invalid",
-          `order ${insertAt} is out of range for ${targetSpace}; use 0 to ${existing.length}.`,
-        );
-      }
-      const ordered = [...existing];
-      ordered.splice(insertAt, 0, board.id);
-      targetIds = ordered;
-      if (moved && order !== undefined) {
-        parts.push(`Moved board to ${spaceLabel(targetSpace)} at position ${insertAt + 1}.`);
-      } else if (moved) {
-        parts.push(`Moved board to ${spaceLabel(targetSpace)}.`);
-      } else {
-        parts.push(`Reordered board in ${spaceLabel(targetSpace)} to position ${insertAt + 1}.`);
-      }
-    }
-
-    let tempUntil = board.temp_until;
-    const clearedTemp = keepRequested || input.temporary === false;
-    if (clearedTemp) {
-      tempUntil = null;
-      parts.push(keepRequested ? "Kept board; temporary flag cleared." : "Temporary flag cleared.");
-    } else if (input.temporary === true) {
-      tempUntil = new Date(now + TEMP_TTL_MS).toISOString();
-      parts.push("Board is now temporary; it archives after 7 days without activity.");
-    } else if (tempUntil !== null) {
-      tempUntil = new Date(now + TEMP_TTL_MS).toISOString();
-      parts.push("Temporary board activity refreshed.");
-    }
-
-    db.query(
-      `UPDATE boards
-          SET title = ?, space = ?, temp_until = ?, rev = rev + 1, updated_at = ?
-        WHERE id = ?`,
-    ).run(title, targetSpace, tempUntil, stamp, board.id);
-
-    const oldSpace = board.space;
-    if (targetIds) writeOrders(db, targetIds);
-    if (moved) writeOrders(db, spaceBoardIds(db, oldSpace));
-
-    const row = readBoardRow(db, boardId) ?? board;
-    return finish(row, parts.length > 0 ? parts.join(" ") : "Board updated.", true);
+    const change = recordChange(db, {
+      actor,
+      op: applied.op,
+      board_id: boardId,
+      node_id: null,
+      patch: {
+        summary: applied.summary,
+        items: applied.items,
+        orders: diffOrders(beforeOrders, captureOrders(db)),
+      },
+      createdAt: stamp,
+    });
+    return { row: applied.row, summary: applied.summary, change, event: eventForChange(change) };
   });
 
   return {

@@ -101,6 +101,9 @@ test("atrium mcp exposes board, card, media, edge, gif and search tools with rea
     "search",
     "changes_since",
     "revert_change",
+    "create_garden",
+    "patch_board",
+    "delete_nodes",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -172,6 +175,26 @@ test("atrium mcp exposes board, card, media, edge, gif and search tools with rea
   expect(byName.get("changes_since")?.annotations?.readOnlyHint).toBe(true);
   expect(byName.get("revert_change")?.annotations?.readOnlyHint).toBe(false);
   expect(byName.get("revert_change")?.annotations?.destructiveHint).toBe(true);
+  expect(byName.get("create_garden")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("create_garden")?.annotations?.destructiveHint).toBe(false);
+  expect(byName.get("create_garden")?.inputSchema.required ?? []).toContain("path");
+  expect(byName.get("patch_board")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("patch_board")?.annotations?.destructiveHint).toBe(false);
+  expect(byName.get("patch_board")?.inputSchema.required ?? []).toContain("board_id");
+  expect(byName.get("patch_board")?.inputSchema.required ?? []).toContain("ops");
+  expect(byName.get("delete_nodes")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("delete_nodes")?.annotations?.destructiveHint).toBe(true);
+  const deleteNodesProps = Object.keys(
+    (byName.get("delete_nodes")?.inputSchema.properties ?? {}) as Record<string, unknown>,
+  );
+  expect(deleteNodesProps).toContain("nodes");
+  expect(deleteNodesProps).toContain("dry_run");
+  expect(deleteNodesProps).toContain("confirmation_token");
+  const deleteEdgesProps = Object.keys(
+    (byName.get("delete_edges")?.inputSchema.properties ?? {}) as Record<string, unknown>,
+  );
+  expect(deleteEdgesProps).toContain("dry_run");
+  expect(deleteEdgesProps).toContain("confirmation_token");
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {
@@ -821,17 +844,43 @@ test("create_edges and delete_edges persist labelled edges and return structured
 
   const missingDelete = await callDeleteEdges(session, {
     edges: [{ id: "missing-edge", expected_rev: 1 }],
+    dry_run: true,
   });
   expect(missingDelete.isError).toBe(true);
   expect(missingDelete.error?.code).toBe("not_found");
 
+  const noToken = await callDeleteEdges(session, {
+    edges: [{ id: edge.id, expected_rev: edge.rev }],
+  });
+  expect(noToken.isError).toBe(true);
+  expect(noToken.error?.code).toBe("invalid");
+  const edgePlan = await callDeleteEdges(session, {
+    edges: [{ id: edge.id, expected_rev: edge.rev }],
+    dry_run: true,
+  });
+  expect(edgePlan.isError).toBe(false);
+  expect(edgePlan.result).toMatchObject({ ok: true, dry_run: true, operation: "delete_edges" });
+  expect(typeof edgePlan.result?.confirmation_token).toBe("string");
+  expect(
+    (
+      await callTool<{ edges: Array<{ id: string }> }>(session, "get_node", { id: a.id })
+    ).result?.edges.map((item) => item.id),
+  ).toEqual([edge.id]);
+
   const deleted = await callDeleteEdges(session, {
     edges: [{ id: edge.id, expected_rev: edge.rev }],
+    confirmation_token: edgePlan.result?.confirmation_token,
   });
   expect(deleted.isError).toBe(false);
   expect(deleted.result).toMatchObject({ ok: true, ids: [edge.id] });
   const afterDelete = await callTool<{ edges: unknown[] }>(session, "get_node", { id: a.id });
   expect(afterDelete.result?.edges).toEqual([]);
+  const reused = await callDeleteEdges(session, {
+    edges: [{ id: edge.id, expected_rev: edge.rev }],
+    confirmation_token: edgePlan.result?.confirmation_token,
+  });
+  expect(reused.isError).toBe(true);
+  expect(reused.error?.code).toBe("invalid");
 });
 
 test("create_nodes and update_nodes carry Frame membership and Portal targets through MCP", async () => {

@@ -13,13 +13,16 @@ import {
   listBuiltinTemplates,
   listGardens,
   openGardenStore,
+  ReadOnlyError,
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import type { ConfirmationStore } from "./confirmations";
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 import { handleChangeRoute } from "./httpChanges";
+import { handleControlRoute } from "./httpControls";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
 import { handleSearchRoute } from "./httpSearch";
@@ -36,6 +39,7 @@ export interface DaemonContext {
   lastActivity: number;
   webDist: string | null;
   stores: Map<string, GardenStore>;
+  confirmations: ConfirmationStore;
   wsClients: Set<ServerWebSocket<WsData>>;
 }
 
@@ -287,6 +291,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (gifResponse) return gifResponse;
   const templateResponse = await handleTemplateRoute(ctx, request, url);
   if (templateResponse) return templateResponse;
+  const controlResponse = await handleControlRoute(ctx, request, url);
+  if (controlResponse) return controlResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 
@@ -314,6 +320,9 @@ export function createHandler(ctx: DaemonContext) {
         try {
           return await handleApi(ctx, request, url);
         } catch (error) {
+          if (error instanceof ReadOnlyError) {
+            return jsonError(403, "forbidden", error.message);
+          }
           console.error("[atrium daemon] request failed:", error);
           return jsonError(500, "internal", "Internal daemon error.");
         }

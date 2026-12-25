@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { AssetError, type AssetMetaDto, readAssetMeta, storeAsset } from "./assets";
+import { assertGardenWritable } from "./gardenSettings";
 import { GIF_PROVIDER, getGifProviderKey } from "./settings";
 
 export const DEFAULT_GIF_PROVIDER_URL = "https://api.giphy.com";
@@ -428,6 +429,7 @@ export async function searchGifs(
 
 /** Download a chosen GIF once into the content-addressed Asset store. */
 export async function cacheGif(db: Database, rawSource: unknown): Promise<GifCacheResult> {
+  assertGardenWritable(db);
   const parsed = parseGifSource(rawSource);
   const cache = loadGifCacheIndex(db);
 

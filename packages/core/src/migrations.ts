@@ -216,6 +216,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX changes_board_idx ON changes(board_id, rev);
     `,
   },
+  {
+    version: 5,
+    name: "garden_settings",
+    sql: `
+      CREATE TABLE garden_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        read_only INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { ConfirmationStore } from "./confirmations";
 import { createHandler, type DaemonContext, resolveWebDist, type WsData } from "./http";
 import {
   acquireDaemonLock,
@@ -66,6 +67,7 @@ export async function runDaemon(): Promise<void> {
       lastActivity: startedAt,
       webDist: resolveWebDist(),
       stores: new Map(),
+      confirmations: new ConfirmationStore(),
       wsClients: new Set<ServerWebSocket<WsData>>(),
     };
     const ctx = context;

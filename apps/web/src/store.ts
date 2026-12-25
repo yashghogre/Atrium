@@ -15,6 +15,7 @@ import {
   DEFAULT_CAMERA,
   type Edge,
   type Garden,
+  type GardenSettingsState,
   type GifCacheResponse,
   getClientOrigin,
   type SettingsState,
@@ -61,6 +62,7 @@ interface AtriumState {
   selectedCardId: string | null;
   cardError: string | null;
   settings: SettingsState;
+  gardenSettings: GardenSettingsState;
   settingsLoaded: boolean;
   settingsError: string | null;
   loading: boolean;
@@ -72,6 +74,7 @@ interface AtriumState {
   saveGifProviderKey: (apiKey: string) => Promise<boolean>;
   clearGifProviderKey: () => Promise<boolean>;
   setGifPackEnabled: (enabled: boolean) => Promise<boolean>;
+  setGardenReadOnly: (readOnly: boolean) => Promise<boolean>;
   addGifFromPack: (itemId: string, x: number, y: number) => Promise<string | null>;
   addGifFromProvider: (
     source: { id: string; url: string },
@@ -377,17 +380,22 @@ export const useAtrium = create<AtriumState>((set, get) => {
   }
 
   async function loadGarden(token: string, gardenId: string): Promise<void> {
-    const [boardsPayload, gardensPayload, templatesPayload] = await Promise.all([
-      apiGet<{ garden: Garden; boards: Board[] }>(
-        token,
-        `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
-      ),
-      apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
-      apiGet<{ templates: TemplateSummary[] }>(
-        token,
-        `/api/gardens/${encodeURIComponent(gardenId)}/templates`,
-      ),
-    ]);
+    const [boardsPayload, gardensPayload, templatesPayload, gardenSettingsPayload] =
+      await Promise.all([
+        apiGet<{ garden: Garden; boards: Board[] }>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
+        ),
+        apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
+        apiGet<{ templates: TemplateSummary[] }>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/templates`,
+        ),
+        apiGet<{ settings: GardenSettingsState }>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/settings`,
+        ),
+      ]);
     const boards = boardsPayload.boards;
     const mapBoard = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
     let activeBoard: Board | null = null;
@@ -407,6 +415,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     set({
       gardens: gardensPayload.gardens,
       templates: templatesPayload.templates,
+      gardenSettings: gardenSettingsPayload.settings,
       gardenId,
       boards,
       activeBoard,
@@ -435,6 +444,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     selectedCardId: null,
     cardError: null,
     settings: DEFAULT_SETTINGS,
+    gardenSettings: { read_only: false, updated_at: null },
     settingsLoaded: false,
     settingsError: null,
     loading: true,
@@ -662,6 +672,24 @@ export const useAtrium = create<AtriumState>((set, get) => {
           { method: "PUT", body: { enabled } },
         );
         set({ settings: payload.settings, settingsLoaded: true, settingsError: null });
+        return true;
+      } catch (error) {
+        set({ settingsError: errorMessage(error) });
+        return false;
+      }
+    },
+
+    setGardenReadOnly: async (readOnly) => {
+      const { token, gardenId } = get();
+      if (!token || !gardenId) return false;
+      set({ settingsError: null });
+      try {
+        const payload = await apiRequest<{ settings: GardenSettingsState }>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/settings`,
+          { method: "PUT", body: { read_only: readOnly } },
+        );
+        set({ gardenSettings: payload.settings, settingsError: null });
         return true;
       } catch (error) {
         set({ settingsError: errorMessage(error) });

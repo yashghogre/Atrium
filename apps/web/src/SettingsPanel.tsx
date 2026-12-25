@@ -4,11 +4,13 @@ import { useAtrium } from "./store";
 /** Local settings: provider key storage, pack opt-in and checks. */
 export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const settings = useAtrium((state) => state.settings);
+  const gardenSettings = useAtrium((state) => state.gardenSettings);
   const settingsError = useAtrium((state) => state.settingsError);
   const loadSettings = useAtrium((state) => state.loadSettings);
   const saveGifProviderKey = useAtrium((state) => state.saveGifProviderKey);
   const clearGifProviderKey = useAtrium((state) => state.clearGifProviderKey);
   const setGifPackEnabled = useAtrium((state) => state.setGifPackEnabled);
+  const setGardenReadOnly = useAtrium((state) => state.setGardenReadOnly);
 
   const [keyDraft, setKeyDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -26,6 +28,21 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  async function handleReadOnlyToggle(readOnly: boolean): Promise<void> {
+    setNotice(null);
+    setFormError(null);
+    setBusy(true);
+    const ok = await setGardenReadOnly(readOnly);
+    setBusy(false);
+    if (ok) {
+      setNotice(
+        readOnly
+          ? "This Garden is now read-only. Every edit is blocked with forbidden."
+          : "This Garden is editable again.",
+      );
+    }
+  }
 
   async function handlePackToggle(enabled: boolean): Promise<void> {
     setNotice(null);
@@ -90,6 +107,23 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           </button>
         </header>
         <div className="settingsBody">
+          <section className="settingsSection" aria-label="Garden access">
+            <h3>Garden access</h3>
+            <label className="settingsCheck">
+              <input
+                type="checkbox"
+                checked={gardenSettings.read_only}
+                disabled={busy}
+                onChange={(event) => void handleReadOnlyToggle(event.target.checked)}
+              />
+              <span>Read-only Garden</span>
+            </label>
+            <p className="settingsHint">
+              When on, you and agents can read this Garden but every edit is blocked with a
+              forbidden error. Turn it off to allow edits again.
+            </p>
+          </section>
+
           <section className="settingsSection" aria-label="Local GIF pack">
             <h3>Local GIF and sticker pack</h3>
             <label className="settingsCheck">
