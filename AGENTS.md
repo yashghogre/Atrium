@@ -8,6 +8,7 @@ Atrium is a local-first visual workspace where a person and coding agents plan, 
 - Read [docs/adr/](docs/adr/) for the architecture decisions: one SQLite file per Garden, own DOM/SVG board engine, Mermaid is a projection of the diagram graph, MCP is the agent interface with the CLI for setup, and the on-demand single-writer daemon.
 - Read the focused notes in `docs/` when touching that area: `spaces-and-boards.md`, `card-properties.md`, `chart-cards.md`, `revisions-and-undo.md`, `gif-decorations.md`, `exports.md`.
 - Agent-facing rules, templates, and recipes live in `packages/skill/`. That folder is the single source for `read_skill` and the `atrium://skill/` MCP resources; keep the files and loader in sync.
+- Release and packaging setup (tag policy, npm packages, curl installer, workflow requirements) is documented in `docs/release.md`; user setup is in `README.md`.
 
 ## Layout
 
