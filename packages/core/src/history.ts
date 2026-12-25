@@ -98,6 +98,17 @@ export interface RevertResult {
   event: ChangeEventData;
 }
 
+export interface RevertPreview {
+  rev: number;
+  actor: string;
+  actor_kind: ActorKind;
+  op: string;
+  summary: string;
+  ids: string[];
+  /** Stable confirmation targets: the change itself plus its affected entity ids/revisions. */
+  targets: Array<{ id: string; expected_rev: number }>;
+}
+
 const TABLE: Record<EntityType, string> = {
   board: "boards",
   card: "nodes",
@@ -842,37 +853,89 @@ function applyInverse(
   };
 }
 
-export function revertChange(db: Database, rawRev: unknown, actor: Actor): RevertResult {
-  assertGardenWritable(db);
+function validateRevertRow(db: Database, rev: number): ChangeRow {
+  const row = readChangeRow(db, rev);
+  if (!row) throw new HistoryError("not_found", `Change ${rev} was not found.`);
+  if (row.actor_kind !== "agent") {
+    const who = row.actor_kind === "person" ? "the person" : "the system";
+    throw new HistoryError(
+      "forbidden",
+      `Change ${rev} was made by ${who}; only agent changes can be reverted.`,
+    );
+  }
+  if (row.op === "revert" || row.op === "undo") {
+    throw new HistoryError(
+      "forbidden",
+      `Change ${rev} is itself a revert or undo and cannot be reverted.`,
+    );
+  }
+  if ((NON_REVERTABLE_OPS as readonly string[]).includes(row.op)) {
+    throw new HistoryError(
+      "invalid",
+      `Change ${rev} (${row.op}) is not an invertible document edit and cannot be reverted.`,
+    );
+  }
+  if (row.reverted_by_rev !== null) {
+    throw new HistoryError("invalid", `Change ${rev} was already reverted.`);
+  }
+  return row;
+}
+
+function parseChangeRev(rawRev: unknown): number {
   const rev = Number(rawRev);
   if (typeof rawRev !== "number" || !Number.isInteger(rev) || rev < 1) {
     throw new HistoryError("invalid", "rev must be a positive integer change revision.");
   }
+  return rev;
+}
+
+/**
+ * Validate that a change can be reverted right now and describe it without mutating.
+ * Confirmation targets bind the change rev and its affected entity revisions.
+ */
+export function previewRevertChange(db: Database, rawRev: unknown): RevertPreview {
+  const rev = parseChangeRev(rawRev);
+  const row = validateRevertRow(db, rev);
+  const patch = parseStoredPatch(row.patch_json);
+  if (!patch) {
+    throw new HistoryError("invalid", `Change ${row.rev} has no invertible patch.`);
+  }
+  const itemKeys: Array<{ type: EntityType; id: string }> = [];
+  const seenKeys = new Set<string>();
+  for (const item of patch.items) {
+    const key = `${item.type}:${item.id}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    itemKeys.push({ type: item.type, id: item.id });
+  }
+  const preRows = new Map<string, RowSnapshot | null>();
+  for (const entry of itemKeys) {
+    preRows.set(`${entry.type}:${entry.id}`, snapshotEntity(db, entry.type, entry.id));
+  }
+  assertInverseAllowed(db, patch, preRows);
+  const targets = [
+    { id: `change:${row.rev}`, expected_rev: row.rev },
+    ...patch.items.map((item) => ({
+      id: `${item.type}:${item.id}`,
+      expected_rev: Number(item.after?.rev ?? item.before?.rev ?? 0),
+    })),
+  ];
+  return {
+    rev: row.rev,
+    actor: row.actor,
+    actor_kind: row.actor_kind,
+    op: row.op,
+    summary: `Would revert change ${row.rev} (${row.op} by ${row.actor}).`,
+    ids: [...new Set(patch.items.map((item) => item.id))],
+    targets,
+  };
+}
+
+export function revertChange(db: Database, rawRev: unknown, actor: Actor): RevertResult {
+  assertGardenWritable(db);
+  const rev = parseChangeRev(rawRev);
   return inImmediateTransaction(db, () => {
-    const row = readChangeRow(db, rev);
-    if (!row) throw new HistoryError("not_found", `Change ${rev} was not found.`);
-    if (row.actor_kind !== "agent") {
-      const who = row.actor_kind === "person" ? "the person" : "the system";
-      throw new HistoryError(
-        "forbidden",
-        `Change ${rev} was made by ${who}; only agent changes can be reverted.`,
-      );
-    }
-    if (row.op === "revert" || row.op === "undo") {
-      throw new HistoryError(
-        "forbidden",
-        `Change ${rev} is itself a revert or undo and cannot be reverted.`,
-      );
-    }
-    if ((NON_REVERTABLE_OPS as readonly string[]).includes(row.op)) {
-      throw new HistoryError(
-        "invalid",
-        `Change ${rev} (${row.op}) is not an invertible document edit and cannot be reverted.`,
-      );
-    }
-    if (row.reverted_by_rev !== null) {
-      throw new HistoryError("invalid", `Change ${rev} was already reverted.`);
-    }
+    const row = validateRevertRow(db, rev);
     return applyInverse(db, row, actor, "revert");
   });
 }

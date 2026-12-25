@@ -1,6 +1,7 @@
 import {
   addDiagramNodes,
   applyMermaid,
+  assertGardenWritable,
   CardError,
   connectDiagramNodes,
   createDiagram,
@@ -39,6 +40,68 @@ function findGardenForDiagram(
     if (store && diagramExists(store.database, diagramRef)) return { store, garden };
   }
   return null;
+}
+
+interface DiagramElementDeleteBody {
+  ids: string[];
+  dry_run?: boolean;
+  expected_rev?: number;
+  confirmation_token?: string;
+}
+
+function parseElementDeleteBody(body: Record<string, unknown>): DiagramElementDeleteBody {
+  const allowed = new Set(["ids", "dry_run", "expected_rev", "confirmation_token"]);
+  const unknown = Object.keys(body).find((key) => !allowed.has(key));
+  if (unknown) {
+    throw new CardError(
+      "invalid",
+      `diagram element delete is invalid (unrecognized key: ${unknown}).`,
+    );
+  }
+  if (
+    !Array.isArray(body.ids) ||
+    body.ids.length < 1 ||
+    body.ids.length > 100 ||
+    body.ids.some((id) => typeof id !== "string" || id.length === 0)
+  ) {
+    throw new CardError(
+      "invalid",
+      "diagram element delete is invalid (ids must be a non-empty array of strings).",
+    );
+  }
+  if (body.dry_run !== undefined && typeof body.dry_run !== "boolean") {
+    throw new CardError("invalid", "dry_run must be true or false.");
+  }
+  if (
+    body.confirmation_token !== undefined &&
+    (typeof body.confirmation_token !== "string" || body.confirmation_token.trim() === "")
+  ) {
+    throw new CardError("invalid", "confirmation_token must be a non-empty string.");
+  }
+  if (
+    body.expected_rev !== undefined &&
+    (typeof body.expected_rev !== "number" ||
+      !Number.isInteger(body.expected_rev) ||
+      body.expected_rev < 1)
+  ) {
+    throw new CardError("invalid", "expected_rev must be a positive integer.");
+  }
+  return {
+    ids: body.ids as string[],
+    ...(body.dry_run !== undefined ? { dry_run: body.dry_run as boolean } : {}),
+    ...(body.expected_rev !== undefined ? { expected_rev: body.expected_rev as number } : {}),
+    ...(body.confirmation_token !== undefined
+      ? { confirmation_token: body.confirmation_token as string }
+      : {}),
+  };
+}
+
+function elementDeleteTargets(diagramId: string, ids: string[], expectedRev: number) {
+  const uniqueIds = [...new Set(ids)].sort();
+  return [
+    { id: `diagram:${diagramId}`, expected_rev: expectedRev },
+    ...uniqueIds.map((id) => ({ id: `element:${id}`, expected_rev: expectedRev })),
+  ];
 }
 
 function iconNamesForDiagram(diagram: DiagramDto): string[] {
@@ -249,19 +312,69 @@ export async function handleDiagramRoute(
       }
       const diagramRef = decodePart(elementsMatch[1] as string);
       const { store, garden } = requireDiagramGarden(ctx, diagramRef);
-      const body = await readJsonObject(request);
-      const result = deleteDiagramElements(
-        store.database,
-        diagramRef,
-        body,
-        actorFromRequest(request),
-      );
+      const actor = actorFromRequest(request);
+      const actorKey = `${actor.kind}:${actor.label}`;
+      assertGardenWritable(store.database);
+      const body = parseElementDeleteBody(await readJsonObject(request));
+      if (body.dry_run === true && body.confirmation_token !== undefined) {
+        throw new CardError("invalid", "dry_run cannot be combined with confirmation_token.");
+      }
+      const coreBody = {
+        ids: body.ids,
+        ...(body.dry_run !== undefined ? { dry_run: body.dry_run } : {}),
+        ...(body.expected_rev !== undefined ? { expected_rev: body.expected_rev } : {}),
+      };
+      if (body.dry_run === true) {
+        const result = deleteDiagramElements(store.database, diagramRef, coreBody, actor);
+        const binds = elementDeleteTargets(
+          result.diagram.id,
+          body.ids,
+          body.expected_rev ?? result.diagram.rev,
+        );
+        const issued = ctx.confirmations.issue({
+          gardenId: garden.id,
+          actorKey,
+          operation: "delete_diagram_elements",
+          targets: binds,
+        });
+        return json({
+          ok: true,
+          dry_run: true,
+          operation: "delete_diagram_elements",
+          diagram: result.diagram,
+          deleted: result.deleted,
+          summary: result.summary,
+          rev: result.diagram.rev,
+          change_rev: null,
+          confirmation_token: issued.token,
+          expires_at: issued.expires_at,
+        });
+      }
+      if (typeof body.confirmation_token !== "string") {
+        throw new CardError(
+          "invalid",
+          "confirmation_token is required. Call again with dry_run: true to get a token.",
+        );
+      }
+      const current = getDiagram(store.database, diagramRef);
+      if (!current) throw new CardError("not_found", `Diagram ${diagramRef} was not found.`);
+      const binds = elementDeleteTargets(current.id, body.ids, body.expected_rev ?? current.rev);
+      const token = ctx.confirmations.verify(body.confirmation_token, {
+        gardenId: garden.id,
+        actorKey,
+        operation: "delete_diagram_elements",
+        targets: binds,
+      });
+      const result = deleteDiagramElements(store.database, diagramRef, coreBody, actor);
+      ctx.confirmations.consume(token);
       if (result.event && result.change) {
         broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
       }
       return json({
+        ok: true,
+        dry_run: false,
+        operation: "delete_diagram_elements",
         diagram: result.diagram,
-        dry_run: result.dry_run,
         deleted: result.deleted,
         summary: result.summary,
         rev: result.diagram.rev,

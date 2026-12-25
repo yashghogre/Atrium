@@ -35,7 +35,7 @@
 
 - Writes return `{ ok, ids, rev, summary }` (and `change_rev` where applicable).
 - Updates need `expected_rev`. Batch writes run in one transaction with one change row and one undo step.
-- Destructive tools accept `dry_run` and require a confirmation token for the real call.
+- Destructive tools (`delete_nodes`, `delete_edges`, `delete_diagram_elements`, `revert_change`) accept `dry_run: true`, which returns a summary plus a short-lived single-use `confirmation_token`; the real call requires that token and the same targets/rev. Invalid, expired, reused, mismatched or stale tokens fail structured without changing data.
 
 ### Diagram
 

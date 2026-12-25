@@ -51,7 +51,7 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
     {
       title: "Revert agent change",
       description:
-        "Revert one change batch made by an agent, identified by its change revision from changes_since or a write result. Only agent changes can be reverted; person changes fail with forbidden. The inverse runs in one transaction, bumps affected revisions, appends a new change row and marks the original reverted so it cannot be reverted twice. Fails with stale_rev if a later edit touched the same data.",
+        "Revert one change batch made by an agent, identified by its change revision from changes_since or a write result. Call with dry_run: true first: it validates the change, changes nothing, and returns a summary plus a single-use confirmation_token. Call again with the same rev and that confirmation_token to revert; invalid, expired, reused or mismatched tokens fail with a structured error and nothing changes. Only agent changes can be reverted; person and system changes fail with forbidden. The inverse runs in one transaction, bumps affected revisions, appends a new change row and marks the original reverted so it cannot be reverted twice. Fails with stale_rev if a later edit touched the same data.",
       inputSchema: {
         garden_id: z
           .string()
@@ -61,6 +61,16 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
           .unknown()
           .optional()
           .describe("Change revision to revert (positive integer, required)."),
+        dry_run: z
+          .boolean()
+          .optional()
+          .describe(
+            "true validates and returns a summary plus confirmation_token without reverting.",
+          ),
+        confirmation_token: z
+          .string()
+          .optional()
+          .describe("Token from a dry_run call with the same rev; required for the real revert."),
       },
       annotations: {
         readOnlyHint: false,
@@ -69,7 +79,7 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
         openWorldHint: false,
       },
     },
-    async ({ garden_id, rev }) =>
+    async ({ garden_id, rev, dry_run, confirmation_token }) =>
       runTool(async () => {
         if (typeof rev !== "number" || !Number.isInteger(rev) || rev < 1) {
           throw new ToolError("invalid", "rev must be a positive integer change revision.");
@@ -80,6 +90,10 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
           runtime,
           "POST",
           `/api/gardens/${encodeURIComponent(garden.id)}/changes/${rev}/revert`,
+          {
+            ...(dry_run !== undefined ? { dry_run } : {}),
+            ...(confirmation_token !== undefined ? { confirmation_token } : {}),
+          },
         );
       }),
   );

@@ -232,6 +232,19 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
   );
   expect(deleteEdgesProps).toContain("dry_run");
   expect(deleteEdgesProps).toContain("confirmation_token");
+  const revertProps = Object.keys(
+    (byName.get("revert_change")?.inputSchema.properties ?? {}) as Record<string, unknown>,
+  );
+  expect(revertProps).toContain("dry_run");
+  expect(revertProps).toContain("confirmation_token");
+  const deleteDiagramProps = Object.keys(
+    (byName.get("delete_diagram_elements")?.inputSchema.properties ?? {}) as Record<
+      string,
+      unknown
+    >,
+  );
+  expect(deleteDiagramProps).toContain("dry_run");
+  expect(deleteDiagramProps).toContain("confirmation_token");
 
   const validateBoard = byName.get("validate_board");
   expect(validateBoard?.annotations?.readOnlyHint).toBe(true);

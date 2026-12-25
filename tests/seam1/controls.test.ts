@@ -309,10 +309,20 @@ test("patch_board applies mixed operations with one change row, one event and on
     expect(change?.patch.items.some((item) => item.type === "edge")).toBe(true);
     expect(change?.patch.items.filter((item) => item.type === "card")).toHaveLength(4);
 
+    const revertDry = await ws.api<{ confirmation_token: string }>(
+      open,
+      `/api/gardens/${garden.id}/changes/${patched.body.change_rev}/revert`,
+      { method: "POST", headers: agentHeaders("Reverter"), body: { dry_run: true } },
+    );
+    expect(revertDry.status).toBe(200);
     const reverted = await ws.api<{ ok: boolean; reverted_rev: number }>(
       open,
       `/api/gardens/${garden.id}/changes/${patched.body.change_rev}/revert`,
-      { method: "POST", headers: agentHeaders("Reverter") },
+      {
+        method: "POST",
+        headers: agentHeaders("Reverter"),
+        body: { confirmation_token: revertDry.body.confirmation_token },
+      },
     );
     expect(reverted.status).toBe(200);
     expect(reverted.body).toMatchObject({ ok: true, reverted_rev: patched.body.change_rev });

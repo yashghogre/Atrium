@@ -293,14 +293,43 @@ test("diagram MCP tools expose annotations, edit the graph, generate Mermaid and
   expect(dryRun.result).toMatchObject({
     ok: true,
     dry_run: true,
+    operation: "delete_diagram_elements",
     would_delete: { nodes: ["n3"], edges: ["e2"] },
   });
+  expect(typeof dryRun.result?.confirmation_token).toBe("string");
+  expect(Number.isNaN(Date.parse(dryRun.result?.expires_at ?? ""))).toBe(false);
+  expect((await callGetDiagram(session, { diagram_id: diagram.id })).result?.rev).toBe(6);
+
+  const missingToken = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["n3"],
+    expected_rev: 6,
+  });
+  expect(missingToken.isError).toBe(true);
+  expect(missingToken.error?.code).toBe("invalid");
+  const unknownToken = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["n3"],
+    expected_rev: 6,
+    confirmation_token: "unknown-token",
+  });
+  expect(unknownToken.isError).toBe(true);
+  expect(unknownToken.error?.code).toBe("invalid");
+  const wrongTarget = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["n1"],
+    expected_rev: 6,
+    confirmation_token: dryRun.result?.confirmation_token,
+  });
+  expect(wrongTarget.isError).toBe(true);
+  expect(wrongTarget.error?.code).toBe("forbidden");
   expect((await callGetDiagram(session, { diagram_id: diagram.id })).result?.rev).toBe(6);
 
   const removed = await callDeleteDiagramElements(session, {
     diagram_id: diagram.id,
     ids: ["n3"],
     expected_rev: 6,
+    confirmation_token: dryRun.result?.confirmation_token,
   });
   expect(removed.isError).toBe(false);
   expect(removed.result).toMatchObject({
@@ -313,21 +342,14 @@ test("diagram MCP tools expose annotations, edit the graph, generate Mermaid and
   const afterDelete = await callGetDiagram(session, { diagram_id: diagram.id });
   expect(afterDelete.result?.graph.nodes.map((node) => node.id)).toEqual(["n1", "n2"]);
   expect(afterDelete.result?.graph.edges.map((edge) => edge.id)).toEqual(["e1"]);
-
-  const staleDelete = await callDeleteDiagramElements(session, {
+  const reusedToken = await callDeleteDiagramElements(session, {
     diagram_id: diagram.id,
-    ids: ["n2"],
+    ids: ["n3"],
     expected_rev: 6,
+    confirmation_token: dryRun.result?.confirmation_token,
   });
-  expect(staleDelete.isError).toBe(true);
-  expect(staleDelete.error?.code).toBe("stale_rev");
-  const missingDelete = await callDeleteDiagramElements(session, {
-    diagram_id: diagram.id,
-    ids: ["ghost"],
-    expected_rev: 7,
-  });
-  expect(missingDelete.isError).toBe(true);
-  expect(missingDelete.error?.code).toBe("not_found");
+  expect(reusedToken.isError).toBe(true);
+  expect(reusedToken.error?.code).toBe("invalid");
 
   const log = await callTool<{ changes: Array<{ op: string; actor: string; actor_kind: string }> }>(
     session,
@@ -347,6 +369,36 @@ test("diagram MCP tools expose annotations, edit the graph, generate Mermaid and
   for (const change of log.result?.changes ?? []) {
     expect(change).toMatchObject({ actor: "Diagram Client", actor_kind: "agent" });
   }
+
+  const staleDry = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["n2"],
+    dry_run: true,
+    expected_rev: 7,
+  });
+  expect(staleDry.isError).toBe(false);
+  const staleDiag = await callUpdateDiagramNodes(session, {
+    diagram_id: diagram.id,
+    nodes: [{ id: "n1", patch: { label: "N1 edited" } }],
+    expected_rev: 7,
+  });
+  expect(staleDiag.isError).toBe(false);
+  const staleDelete = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["n2"],
+    expected_rev: 7,
+    confirmation_token: staleDry.result?.confirmation_token,
+  });
+  expect(staleDelete.isError).toBe(true);
+  expect(staleDelete.error?.code).toBe("stale_rev");
+  const missingDelete = await callDeleteDiagramElements(session, {
+    diagram_id: diagram.id,
+    ids: ["ghost"],
+    dry_run: true,
+    expected_rev: 8,
+  });
+  expect(missingDelete.isError).toBe(true);
+  expect(missingDelete.error?.code).toBe("not_found");
 });
 
 test("diagram tools resolve the Garden from the project folder and honor explicit garden_id", async () => {

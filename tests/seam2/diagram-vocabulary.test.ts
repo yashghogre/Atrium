@@ -358,8 +358,14 @@ test("diagram MCP tools cover icons, shapes, nested groups, legends, notes, them
     await callTool<{ changes: Array<{ rev: number; op: string }> }>(session, "changes_since", {})
   ).result?.changes.findLast((change) => change.op === "diagrams.theme.set")?.rev;
   expect(themeChange).toBeDefined();
+  const revertDry = await callTool<{ confirmation_token: string }>(session, "revert_change", {
+    rev: themeChangeRev,
+    dry_run: true,
+  });
+  expect(revertDry.isError).toBe(false);
   const revert = await callTool<{ ok: boolean; rev: number }>(session, "revert_change", {
     rev: themeChangeRev,
+    confirmation_token: revertDry.result?.confirmation_token,
   });
   expect(revert.isError).toBe(false);
   const afterRevert = await callGetDiagram(session, { diagram_id: diagramId });

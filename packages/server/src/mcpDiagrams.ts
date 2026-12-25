@@ -216,7 +216,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Delete diagram elements",
       description:
-        "Delete diagram nodes and/or edges by id in one transaction. Deleting a node also removes its incident edges. Pass dry_run: true to get a summary of what would be removed without changing anything. Optionally pass expected_rev (mismatch fails with stale_rev). Missing ids fail with not_found and nothing is deleted.",
+        "Delete diagram nodes and/or edges by id in one transaction. Deleting a node also removes its incident edges. Call with dry_run: true first: it validates targets and revisions, changes nothing, and returns a summary of the elements, incident edges and deletion plan plus a single-use confirmation_token. Call again with the same ids and that confirmation_token to delete; revisions are checked again (stale_rev if anything changed since the dry run). Tokens are bound to the Garden, actor, operation and target ids/revisions and expire quickly; missing, invalid, expired or reused tokens fail with a structured error and nothing changes. Optionally pass expected_rev (mismatch fails with stale_rev). Missing ids fail with not_found and nothing is deleted.",
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -224,7 +224,13 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
         dry_run: z
           .boolean()
           .optional()
-          .describe("true returns what would be deleted without mutating the diagram."),
+          .describe(
+            "true validates and returns what would be deleted plus confirmation_token without mutating the diagram.",
+          ),
+        confirmation_token: z
+          .string()
+          .optional()
+          .describe("Token from a dry_run call with the same ids; required for the real delete."),
         expected_rev: z
           .number()
           .int()
@@ -238,7 +244,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
         openWorldHint: false,
       },
     },
-    async ({ garden_id, diagram_id, ids, dry_run, expected_rev }) =>
+    async ({ garden_id, diagram_id, ids, dry_run, confirmation_token, expected_rev }) =>
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
@@ -249,22 +255,29 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           summary: string;
           rev: number;
           change_rev: number | null;
+          confirmation_token?: string;
+          expires_at?: string;
         }>(runtime, "DELETE", `/api/diagrams/${encodeURIComponent(diagram_id)}/elements`, {
           ids,
-          dry_run,
-          expected_rev,
+          ...(dry_run !== undefined ? { dry_run } : {}),
+          ...(confirmation_token !== undefined ? { confirmation_token } : {}),
+          ...(expected_rev !== undefined ? { expected_rev } : {}),
         });
         if (payload.dry_run) {
           return {
             ok: true,
             dry_run: true,
+            operation: "delete_diagram_elements",
             would_delete: payload.deleted,
             summary: payload.summary,
+            confirmation_token: payload.confirmation_token,
+            expires_at: payload.expires_at,
           };
         }
         return {
           ok: true,
           dry_run: false,
+          operation: "delete_diagram_elements",
           ids: [...payload.deleted.nodes, ...payload.deleted.edges],
           deleted: payload.deleted,
           rev: payload.rev,

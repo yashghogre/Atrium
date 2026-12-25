@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import {
   callListBoards,
+  callRevertChange,
   callTool,
   type ChangesResult,
   connectMcp,
   type McpSession,
+  type RevertDryRunResult,
   type RevertResult,
 } from "../helpers/mcp";
 import { TestWorkspace } from "../helpers/workspace";
@@ -131,11 +133,34 @@ test("revert_change reverts an agent batch and rejects person, double, missing a
   const agentEditRev = edited.result?.change_rev;
   if (typeof agentEditRev !== "number") throw new Error("Expected change_rev");
 
-  const reverted = await callTool<RevertResult>(session, "revert_change", {
+  const dryRun = await callRevertChange(session, { rev: agentEditRev, dry_run: true });
+  expect(dryRun.isError).toBe(false);
+  expect(dryRun.result).toMatchObject({
+    ok: true,
+    dry_run: true,
+    operation: "revert_change",
+    change_rev: agentEditRev,
+    would_revert: { rev: agentEditRev, actor: "Revert Agent", actor_kind: "agent" },
+  });
+  const token = (dryRun.result as RevertDryRunResult | undefined)?.confirmation_token;
+  expect(typeof token).toBe("string");
+  expect(Number.isNaN(Date.parse((dryRun.result as RevertDryRunResult).expires_at))).toBe(false);
+  const missingToken = await callRevertChange(session, { rev: agentEditRev });
+  expect(missingToken.isError).toBe(true);
+  expect(missingToken.error?.code).toBe("invalid");
+  const unknownToken = await callRevertChange(session, {
     rev: agentEditRev,
+    confirmation_token: "unknown-token",
+  });
+  expect(unknownToken.isError).toBe(true);
+  expect(unknownToken.error?.code).toBe("invalid");
+  const reverted = await callRevertChange(session, {
+    rev: agentEditRev,
+    confirmation_token: token,
   });
   expect(reverted.isError).toBe(false);
-  expect(reverted.result).toMatchObject({
+  const revertedResult = reverted.result as RevertResult | undefined;
+  expect(revertedResult).toMatchObject({
     ok: true,
     reverted_rev: agentEditRev,
     change: { actor: "Revert Agent", actor_kind: "agent", op: "revert" },
@@ -147,11 +172,12 @@ test("revert_change reverts an agent batch and rejects person, double, missing a
     rev: agentEditRev - 1,
   });
   const editedRow = log.result?.changes.find((change) => change.rev === agentEditRev);
-  expect(editedRow?.reverted_by_rev).toBe(reverted.result?.rev);
+  expect(editedRow?.reverted_by_rev).toBe(revertedResult?.rev);
   expect(log.result?.changes.some((change) => change.op === "revert")).toBe(true);
 
-  const twice = await callTool<RevertResult>(session, "revert_change", {
+  const twice = await callRevertChange(session, {
     rev: agentEditRev,
+    confirmation_token: token,
   });
   expect(twice.isError).toBe(true);
   expect(twice.error?.code).toBe("invalid");
@@ -173,8 +199,9 @@ test("revert_change reverts an agent batch and rejects person, double, missing a
     },
   );
   expect(personPatch.status).toBe(200);
-  const revertPerson = await callTool<RevertResult>(session, "revert_change", {
+  const revertPerson = await callRevertChange(session, {
     rev: personPatch.body.change_rev,
+    dry_run: true,
   });
   expect(revertPerson.isError).toBe(true);
   expect(revertPerson.error?.code).toBe("forbidden");
@@ -193,8 +220,9 @@ test("revert_change reverts an agent batch and rejects person, double, missing a
     body: { patch: { body: { text: "Person newer" } }, expected_rev: 5 },
   });
   expect(personLater.status).toBe(200);
-  const staleRevert = await callTool<RevertResult>(session, "revert_change", {
+  const staleRevert = await callRevertChange(session, {
     rev: agentLaterRev,
+    dry_run: true,
   });
   expect(staleRevert.isError).toBe(true);
   expect(staleRevert.error?.code).toBe("stale_rev");

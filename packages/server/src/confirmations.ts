@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
-export type DeletionOperation = "delete_nodes" | "delete_edges";
+export type DeletionOperation =
+  "delete_nodes" | "delete_edges" | "delete_diagram_elements" | "revert_change";
 
 export interface DeletionTarget {
   id: string;

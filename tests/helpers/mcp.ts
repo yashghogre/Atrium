@@ -548,12 +548,15 @@ export interface ConnectDiagramNodesResult {
 export interface DeleteDiagramElementsResult {
   ok: boolean;
   dry_run: boolean;
+  operation?: string;
   ids?: string[];
   would_delete?: { nodes: string[]; edges: string[] };
   deleted?: { nodes: string[]; edges: string[] };
   rev?: number;
   change_rev?: number | null;
   summary: string;
+  confirmation_token?: string;
+  expires_at?: string;
 }
 
 export interface LayoutDiagramResult {
@@ -649,11 +652,36 @@ export function callDeleteDiagramElements(
     diagram_id: string;
     ids: string[];
     dry_run?: boolean;
+    confirmation_token?: string;
     expected_rev?: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<DeleteDiagramElementsResult>> {
   return callTool<DeleteDiagramElementsResult>(session, "delete_diagram_elements", args);
+}
+
+export interface RevertDryRunResult {
+  ok: boolean;
+  dry_run: boolean;
+  operation: string;
+  change_rev: number;
+  ids: string[];
+  summary: string;
+  confirmation_token: string;
+  expires_at: string;
+  would_revert: { rev: number; actor: string; actor_kind: string; op: string; ids: string[] };
+}
+
+export function callRevertChange(
+  session: McpSession,
+  args: {
+    rev: number;
+    dry_run?: boolean;
+    confirmation_token?: string;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<RevertResult | RevertDryRunResult>> {
+  return callTool<RevertResult | RevertDryRunResult>(session, "revert_change", args);
 }
 
 export function callLayoutDiagram(

@@ -380,24 +380,30 @@ test("builds a native diagram with palette nodes, Connect, styled edges, Tidy un
   ]);
   expect(persisted.body.diagram.graph.edges).toHaveLength(2);
 
-  // Edges and nodes delete in place; deleting a node also removes its incident edge.
-  const deleteEdgeResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === "DELETE" &&
-      new URL(response.url()).pathname === `/api/diagrams/${diagramId}/elements` &&
-      response.ok(),
-  );
+  // Edges and nodes delete in place after the two-step confirmation; deleting a node also
+  // removes its incident edge.
+  const isConfirmedDiagramDelete = (response: {
+    request(): { method(): string; postDataJSON(): unknown };
+    url(): string;
+    ok(): boolean;
+  }) => {
+    if (
+      response.request().method() !== "DELETE" ||
+      new URL(response.url()).pathname !== `/api/diagrams/${diagramId}/elements` ||
+      !response.ok()
+    ) {
+      return false;
+    }
+    const body = response.request().postDataJSON() as { dry_run?: boolean } | null;
+    return body?.dry_run !== true;
+  };
+  const deleteEdgeResponse = page.waitForResponse(isConfirmedDiagramDelete);
   await page.getByRole("button", { name: "Delete edge", exact: true }).click();
   await deleteEdgeResponse;
   await expect(page.getByRole("button", { name: /^Edge API to Decision/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Node Decision, diamond", exact: true }).click();
-  const deleteNodeResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === "DELETE" &&
-      new URL(response.url()).pathname === `/api/diagrams/${diagramId}/elements` &&
-      response.ok(),
-  );
+  const deleteNodeResponse = page.waitForResponse(isConfirmedDiagramDelete);
   await page.keyboard.press("Delete");
   await deleteNodeResponse;
   await expect(

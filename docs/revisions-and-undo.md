@@ -43,9 +43,13 @@ incident edges removed with a Card.
 
 - MCP `revert_change(rev)` inverts one **agent** change batch in one immediate transaction,
   bumps the restored rows' revisions, appends a new `revert` change row and marks the
-  original `reverted_by_rev`. Reverting a person/system change is `forbidden`; a missing
-  change is `not_found`; an already-reverted or revert/undo change is rejected; a later
-  edit to the same data makes the revert fail with `stale_rev` instead of clobbering it.
+  original `reverted_by_rev`. It is destructive, so it uses the two-step confirmation flow:
+  `dry_run: true` returns a summary and single-use `confirmation_token` bound to the Garden,
+  actor, operation, change rev and affected revisions; the real call requires that token.
+  Reverting a person/system change is `forbidden`; a missing change is `not_found`; an
+  already-reverted or revert/undo change is rejected; a later edit to the same data makes
+  the revert fail with `stale_rev` instead of clobbering it. Invalid, expired, reused or
+  mismatched tokens fail structured and change nothing.
 - `POST /api/gardens/:id/undo` (used by ⌘Z / Ctrl+Z) reverts only the person's most recent
   un-reverted own change. Agent and system changes are never selected. A newer edit to the
   same data returns `stale_rev`. The shortcut is ignored inside inputs, textareas and

@@ -469,22 +469,25 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
 
   const missingDelete = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
     method: "DELETE",
-    body: { ids: ["ghost"], expected_rev: 4 },
+    body: { ids: ["ghost"], dry_run: true, expected_rev: 4 },
   });
   expect(missingDelete.status).toBe(404);
   expect(missingDelete.body.error.code).toBe("not_found");
   const staleDelete = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
     method: "DELETE",
-    body: { ids: ["api"], expected_rev: 3 },
+    body: { ids: ["api"], dry_run: true, expected_rev: 3 },
   });
   expect(staleDelete.status).toBe(409);
   expect(staleDelete.body.error.code).toBe("stale_rev");
 
-  // Dry run reports the node plus its incident edge and changes nothing.
+  // Dry run reports the node plus its incident edge and issues a single-use token.
   const dryRun = await ws.api<{
     dry_run: boolean;
+    operation: string;
     deleted: { nodes: string[]; edges: string[] };
     rev: number;
+    confirmation_token: string;
+    expires_at: string;
   }>(open, `/api/diagrams/${id}/elements`, {
     method: "DELETE",
     body: { ids: ["api"], dry_run: true, expected_rev: 4 },
@@ -492,13 +495,40 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
   expect(dryRun.status).toBe(200);
   expect(dryRun.body).toMatchObject({
     dry_run: true,
+    operation: "delete_diagram_elements",
     deleted: { nodes: ["api"], edges: ["reads"] },
     rev: 4,
   });
+  expect(typeof dryRun.body.confirmation_token).toBe("string");
+  expect(Number.isNaN(Date.parse(dryRun.body.expires_at))).toBe(false);
   const afterDry = await getDiagram(open, id);
   expect(afterDry.rev).toBe(4);
   expect(afterDry.graph.nodes.map((node) => node.id)).toEqual(["api", "db"]);
   expect(afterDry.graph.edges.map((edge) => edge.id)).toEqual(["reads"]);
+
+  const missingToken = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
+    method: "DELETE",
+    body: { ids: ["api"], expected_rev: 4 },
+  });
+  expect(missingToken.status).toBe(400);
+  expect(missingToken.body.error.code).toBe("invalid");
+  const unknownToken = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
+    method: "DELETE",
+    body: { ids: ["api"], expected_rev: 4, confirmation_token: "not-a-token" },
+  });
+  expect(unknownToken.status).toBe(400);
+  expect(unknownToken.body.error.code).toBe("invalid");
+  const wrongTarget = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
+    method: "DELETE",
+    body: {
+      ids: ["db"],
+      expected_rev: 4,
+      confirmation_token: dryRun.body.confirmation_token,
+    },
+  });
+  expect(wrongTarget.status).toBe(403);
+  expect(wrongTarget.body.error.code).toBe("forbidden");
+  expect((await getDiagram(open, id)).rev).toBe(4);
 
   const deletedNode = await ws.api<{
     dry_run: boolean;
@@ -506,7 +536,7 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
     rev: number;
   }>(open, `/api/diagrams/${id}/elements`, {
     method: "DELETE",
-    body: { ids: ["api"], expected_rev: 4 },
+    body: { ids: ["api"], expected_rev: 4, confirmation_token: dryRun.body.confirmation_token },
   });
   expect(deletedNode.status).toBe(200);
   expect(deletedNode.body).toMatchObject({
@@ -514,6 +544,13 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
     deleted: { nodes: ["api"], edges: ["reads"] },
     rev: 5,
   });
+  const reusedToken = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/elements`, {
+    method: "DELETE",
+    body: { ids: ["api"], expected_rev: 4, confirmation_token: dryRun.body.confirmation_token },
+  });
+  expect(reusedToken.status).toBe(400);
+  expect(reusedToken.body.error.code).toBe("invalid");
+  expect(reusedToken.body.error.message).toContain("already used");
   const afterDelete = await getDiagram(open, id);
   expect(afterDelete.graph.nodes.map((node) => node.id)).toEqual(["db"]);
   expect(afterDelete.graph.edges).toEqual([]);
@@ -683,10 +720,19 @@ test("Tidy layout runs on all or selected nodes, is deterministic and undoable i
     actor_kind: "agent",
     op: "diagrams.nodes.add",
   });
+  const revertDryRun = await ws.api<{ confirmation_token: string }>(
+    open,
+    `/api/gardens/${open.gardenId}/changes/${addedByAgent.body.change_rev}/revert`,
+    { method: "POST", body: { dry_run: true } },
+  );
+  expect(revertDryRun.status).toBe(200);
   const reverted = await ws.api<{ ok: boolean }>(
     open,
     `/api/gardens/${open.gardenId}/changes/${addedByAgent.body.change_rev}/revert`,
-    { method: "POST" },
+    {
+      method: "POST",
+      body: { confirmation_token: revertDryRun.body.confirmation_token },
+    },
   );
   expect(reverted.status).toBe(200);
   const afterRevert = await getDiagram(open, id);
@@ -777,4 +823,72 @@ test("diagram writes broadcast WebSocket change events for the Diagram Card", as
   } finally {
     socket.close();
   }
+});
+
+test("diagram element deletes require an actor-bound confirmation token that expires", async () => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha", { extraEnv: { ATRIUM_CONFIRM_TTL_MS: "150" } });
+  const boardId = await mapBoardId(open);
+  const { diagram } = await createDiagram(open, boardId, { title: "Confirm flow" });
+  const added = await ws.api<{ rev: number }>(open, `/api/diagrams/${diagram.id}/nodes`, {
+    method: "POST",
+    body: {
+      nodes: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ],
+      expected_rev: 1,
+    },
+  });
+  expect(added.status).toBe(201);
+  const endpoint = `/api/diagrams/${diagram.id}/elements`;
+  const dry = await ws.api<{ confirmation_token: string }>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], dry_run: true, expected_rev: 2 },
+    headers: agentHeaders("Diagram Deletor"),
+  });
+  expect(dry.status).toBe(200);
+
+  const missingToken = await ws.api<ErrorBody>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], expected_rev: 2 },
+    headers: agentHeaders("Diagram Deletor"),
+  });
+  expect(missingToken.status).toBe(400);
+  expect(missingToken.body.error.code).toBe("invalid");
+
+  const wrongActor = await ws.api<ErrorBody>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], expected_rev: 2, confirmation_token: dry.body.confirmation_token },
+    headers: agentHeaders("Other Agent"),
+  });
+  expect(wrongActor.status).toBe(403);
+  expect(wrongActor.body.error.code).toBe("forbidden");
+  expect((await getDiagram(open, diagram.id)).rev).toBe(2);
+
+  await Bun.sleep(220);
+  const expired = await ws.api<ErrorBody>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], expected_rev: 2, confirmation_token: dry.body.confirmation_token },
+    headers: agentHeaders("Diagram Deletor"),
+  });
+  expect(expired.status).toBe(400);
+  expect(expired.body.error.code).toBe("invalid");
+  expect(expired.body.error.message).toContain("expired");
+  expect((await getDiagram(open, diagram.id)).rev).toBe(2);
+
+  const fresh = await ws.api<{ confirmation_token: string }>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], dry_run: true, expected_rev: 2 },
+    headers: agentHeaders("Diagram Deletor"),
+  });
+  expect(fresh.status).toBe(200);
+  const deleted = await ws.api<{ ok: boolean; rev: number }>(open, endpoint, {
+    method: "DELETE",
+    body: { ids: ["a"], expected_rev: 2, confirmation_token: fresh.body.confirmation_token },
+    headers: agentHeaders("Diagram Deletor"),
+  });
+  expect(deleted.status).toBe(200);
+  expect(deleted.body.rev).toBe(3);
+  expect((await getDiagram(open, diagram.id)).graph.nodes.map((node) => node.id)).toEqual(["b"]);
 });

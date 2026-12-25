@@ -41,7 +41,7 @@ Atrium vocabulary: a Garden holds fixed Spaces; Spaces hold Boards; Boards hold 
 - Each mutating MCP call runs in one transaction, bumps the affected revisions, appends one change row with actor and minimal patch, and is one undo step.
 - Camera saves and Temporary Board touches bump the Board revision without appending a change row.
 - The change log is read with `changes_since(rev, board_id?)`.
-- `revert_change` reverts one agent batch and rejects person or system changes; people undo only their own edits in the UI.
+- `revert_change` reverts one agent batch and rejects person or system changes; it is a destructive tool, so call it with `dry_run: true` first and confirm with the returned single-use token. People undo only their own edits in the UI.
 
 ## App boundaries
 

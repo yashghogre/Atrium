@@ -211,10 +211,24 @@ async function revert(
   rev: number,
   headers: Record<string, string> = agentHeaders(),
 ): Promise<{ status: number; body: RevertResponse & ErrorBody }> {
+  const dryRun = await ws.api<
+    RevertResponse & ErrorBody & { confirmation_token?: string; dry_run?: boolean }
+  >(open, `/api/gardens/${open.gardenId}/changes/${rev}/revert`, {
+    method: "POST",
+    headers,
+    body: { dry_run: true },
+  });
+  if (dryRun.status !== 200 || !dryRun.body.confirmation_token) {
+    return dryRun as { status: number; body: RevertResponse & ErrorBody };
+  }
   return ws.api<RevertResponse & ErrorBody>(
     open,
     `/api/gardens/${open.gardenId}/changes/${rev}/revert`,
-    { method: "POST", headers },
+    {
+      method: "POST",
+      headers,
+      body: { confirmation_token: dryRun.body.confirmation_token },
+    },
   );
 }
 
@@ -805,4 +819,83 @@ test("change history, revert markers and revisions persist across a daemon resta
   expect(next.body.card).toMatchObject({ body: { text: "After restart" }, rev: 4 });
   const logAfter = await getChanges(reopened);
   expect(logAfter.body.latest_rev).toBe((afterRestart.body.latest_rev ?? 0) + 1);
+});
+
+test("revert_change requires an actor-bound confirmation token that expires", async () => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha", { extraEnv: { ATRIUM_CONFIRM_TTL_MS: "150" } });
+  const map = await boardForSpace(open, "map");
+  const { card } = await createCard(open, map.id, "Original");
+  const agentEdit = await patchCard(
+    open,
+    card.id,
+    { body: { text: "Agent text" } },
+    1,
+    agentHeaders("Revert Bot"),
+  );
+  expect(agentEdit.status).toBe(200);
+  const rev = agentEdit.body.change_rev as number;
+  const endpoint = `/api/gardens/${open.gardenId}/changes/${rev}/revert`;
+
+  const missingToken = await ws.api<ErrorBody>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+  });
+  expect(missingToken.status).toBe(400);
+  expect(missingToken.body.error?.code).toBe("invalid");
+
+  const dry = await ws.api<{
+    confirmation_token: string;
+    summary: string;
+    would_revert: { rev: number; actor: string; op: string };
+  }>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+    body: { dry_run: true },
+  });
+  expect(dry.status).toBe(200);
+  expect(dry.body.summary).toContain("Would revert");
+  expect(dry.body.would_revert).toMatchObject({ rev, actor: "Revert Bot", op: "cards.update" });
+
+  const wrongActor = await ws.api<ErrorBody>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Other Bot"),
+    body: { confirmation_token: dry.body.confirmation_token },
+  });
+  expect(wrongActor.status).toBe(403);
+  expect(wrongActor.body.error?.code).toBe("forbidden");
+  expect((await getCard(open, card.id))?.body.text).toBe("Agent text");
+
+  await Bun.sleep(220);
+  const expired = await ws.api<ErrorBody>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+    body: { confirmation_token: dry.body.confirmation_token },
+  });
+  expect(expired.status).toBe(400);
+  expect(expired.body.error?.code).toBe("invalid");
+  expect(expired.body.error?.message).toContain("expired");
+  expect((await getCard(open, card.id))?.body.text).toBe("Agent text");
+
+  const fresh = await ws.api<{ confirmation_token: string }>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+    body: { dry_run: true },
+  });
+  expect(fresh.status).toBe(200);
+  const reverted = await ws.api<{ ok: boolean }>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+    body: { confirmation_token: fresh.body.confirmation_token },
+  });
+  expect(reverted.status).toBe(200);
+  expect((await getCard(open, card.id))?.body.text).toBe("Original");
+
+  const reused = await ws.api<ErrorBody>(open, endpoint, {
+    method: "POST",
+    headers: agentHeaders("Revert Bot"),
+    body: { confirmation_token: fresh.body.confirmation_token },
+  });
+  expect(reused.status).toBe(400);
+  expect(reused.body.error?.code).toBe("invalid");
 });

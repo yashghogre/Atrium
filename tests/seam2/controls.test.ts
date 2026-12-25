@@ -166,8 +166,23 @@ test("patch_board over MCP applies a mixed batch with one change row and revert_
   expect(change?.patch.items.some((item) => item.type === "board")).toBe(true);
   expect(change?.patch.items.some((item) => item.type === "edge")).toBe(true);
 
+  const revertDry = await callTool<{
+    dry_run: boolean;
+    operation: string;
+    confirmation_token: string;
+  }>(session, "revert_change", {
+    rev: patched.result?.change_rev ?? 0,
+    dry_run: true,
+  });
+  expect(revertDry.isError).toBe(false);
+  expect(revertDry.result).toMatchObject({
+    dry_run: true,
+    operation: "revert_change",
+  });
+  expect(typeof revertDry.result?.confirmation_token).toBe("string");
   const reverted = await callTool<RevertResult>(session, "revert_change", {
     rev: patched.result?.change_rev ?? 0,
+    confirmation_token: revertDry.result?.confirmation_token,
   });
   expect(reverted.isError).toBe(false);
   expect(reverted.result).toMatchObject({
@@ -465,13 +480,18 @@ test("the read-only switch blocks MCP write tools with forbidden and turning it 
   const baselineLatest = baseline.result?.latest_rev ?? 0;
   const lastAgentRev = baseline.result?.changes[baseline.result.changes.length - 1]?.rev ?? 0;
 
-  const on = await ws.api<{ settings: { read_only: boolean } }>(
+  const on = await ws.api<{ settings: { read_only: boolean }; change_rev: number }>(
     open,
     `/api/gardens/${garden.id}/settings`,
     { method: "PUT", body: { read_only: true } },
   );
   expect(on.status).toBe(200);
   expect(on.body.settings.read_only).toBe(true);
+  const baselineAfterToggle = await callTool<ChangesResult>(session, "changes_since", {});
+  expect(baselineAfterToggle.result?.latest_rev).toBe(baselineLatest + 1);
+  expect(
+    baselineAfterToggle.result?.changes.find((change) => change.rev === on.body.change_rev),
+  ).toMatchObject({ op: "garden.settings.update", actor_kind: "person" });
 
   const checks: Array<[string, Promise<{ isError: boolean; error?: { code?: string } }>]> = [
     ["create_board", callCreateBoard(session, { type: "plan", space: "work", title: "Blocked" })],
@@ -534,7 +554,7 @@ test("the read-only switch blocks MCP write tools with forbidden and turning it 
   }
 
   const afterChanges = await callTool<ChangesResult>(session, "changes_since", {});
-  expect(afterChanges.result?.latest_rev).toBe(baselineLatest);
+  expect(afterChanges.result?.latest_rev).toBe(baselineAfterToggle.result?.latest_rev);
   expect((await callTool<CardResult>(session, "get_node", { id: one.id })).result).toMatchObject({
     body: { text: "One" },
     rev: 1,

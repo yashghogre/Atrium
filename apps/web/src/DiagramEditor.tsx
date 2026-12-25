@@ -412,11 +412,29 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
 
   async function deleteElements(ids: string[]): Promise<void> {
     const current = diagramRef.current;
-    if (!current || ids.length === 0) return;
+    const currentToken = useAtrium.getState().token;
+    if (!current || !currentToken || ids.length === 0) return;
+    let confirmationToken: string;
+    try {
+      // Destructive diagram deletes are two-step: confirm the exact plan and revision first.
+      const plan = await apiRequest<{ confirmation_token: string }>(
+        currentToken,
+        `/api/diagrams/${encodeURIComponent(current.id)}/elements`,
+        {
+          method: "DELETE",
+          body: { ids, expected_rev: current.rev, dry_run: true },
+        },
+      );
+      confirmationToken = plan.confirmation_token;
+    } catch (err) {
+      lastMutationErrorRef.current = errorText(err);
+      setError(errorText(err));
+      return;
+    }
     const payload = await runMutation(
       `/api/diagrams/${encodeURIComponent(current.id)}/elements`,
       "DELETE",
-      { ids, expected_rev: current.rev },
+      { ids, expected_rev: current.rev, confirmation_token: confirmationToken },
     );
     if (payload) {
       setSelectedNodeId(null);

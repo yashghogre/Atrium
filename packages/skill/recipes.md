@@ -32,8 +32,8 @@ Only after reading should you plan edits. Keep the Board's structure and existin
 ## Safe writes
 
 - Prefer small, reversible batches over large rewrites.
-- Destructive tools (`delete_nodes`, `delete_edges`, `delete_diagram_elements`) first run with `dry_run: true`; read the summary, then repeat with the returned confirmation token.
-- Only revert your own batches with `revert_change(rev)` from `changes_since`; person and system changes are `forbidden`.
+- Destructive tools (`delete_nodes`, `delete_edges`, `delete_diagram_elements`, `revert_change`) first run with `dry_run: true`; read the summary, then repeat with the returned single-use confirmation token and the same targets/rev. Tokens are short-lived and bound to the Garden, actor, operation and target revisions.
+- Only revert your own batches with `revert_change(rev)` from `changes_since`; person and system changes are `forbidden`. Run `revert_change` with `dry_run: true` first and confirm with the returned token.
 - Before a long pause or a new session, call `changes_since(last_seen_rev)` to re-sync. Pass `board_id` to narrow to one Board.
 - MCP reads never create a Garden and never modify data. Never call `create_garden` unless the person explicitly asked for a new Garden in the current project folder.
 - Never edit or create `AGENTS.md`; it belongs to the person's repository, not the app or an agent task.

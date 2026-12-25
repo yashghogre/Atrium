@@ -689,18 +689,24 @@ test("nested groups, legends and notes render in the graph, move with descendant
   const dryDelete = await ws.api<{
     dry_run: boolean;
     deleted: { nodes: string[]; edges: string[] };
+    confirmation_token: string;
   }>(open, `/api/diagrams/${diagramId}/elements`, {
     method: "DELETE",
     body: { ids: ["g2"], dry_run: true, expected_rev: 7 },
   });
   expect(dryDelete.status).toBe(200);
   expect(dryDelete.body.deleted).toEqual({ nodes: ["g2"], edges: [] });
+  expect(typeof dryDelete.body.confirmation_token).toBe("string");
   const deleted = await ws.api<{
     deleted: { nodes: string[]; edges: string[] };
     rev: number;
   }>(open, `/api/diagrams/${diagramId}/elements`, {
     method: "DELETE",
-    body: { ids: ["g2"], expected_rev: 7 },
+    body: {
+      ids: ["g2"],
+      expected_rev: 7,
+      confirmation_token: dryDelete.body.confirmation_token,
+    },
   });
   expect(deleted.status).toBe(200);
   const afterDelete = await getDiagram(open, diagramId);

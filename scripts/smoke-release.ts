@@ -336,7 +336,7 @@ async function main(): Promise<void> {
     try {
       await client.connect(transport);
       const serverInfo = client.getServerVersion();
-      if (!serverInfo || serverInfo.name !== "atrium" || serverInfo.version !== version) {
+      if (serverInfo?.name !== "atrium" || serverInfo.version !== version) {
         throw new Error(
           `MCP serverInfo reported ${serverInfo?.name ?? "(none)"} ${serverInfo?.version ?? "(none)"}, expected atrium ${version}.`,
         );
