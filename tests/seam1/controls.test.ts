@@ -737,17 +737,23 @@ test("the per-Garden read-only switch persists and blocks every write with forbi
   });
   expect(agentEdit.status).toBe(200);
 
-  const before = await getChanges(open);
+  const changesBeforeToggle = await getChanges(open);
   const beforeMap = await getBoard(open, map.id);
   const beforeTarget = await getBoard(open, target.id);
 
-  const on = await ws.api<{ settings: { read_only: boolean } }>(
+  const on = await ws.api<{ settings: { read_only: boolean }; change_rev: number }>(
     open,
     `/api/gardens/${garden.id}/settings`,
     { method: "PUT", body: { read_only: true } },
   );
   expect(on.status).toBe(200);
   expect(on.body.settings.read_only).toBe(true);
+  const changesAfterToggle = await getChanges(open);
+  expect(changesAfterToggle.latest_rev).toBe(changesBeforeToggle.latest_rev + 1);
+  expect(
+    changesAfterToggle.changes.find((change) => change.rev === on.body.change_rev),
+  ).toMatchObject({ op: "garden.settings.update", actor_kind: "person" });
+  const before = changesAfterToggle;
 
   await ws.stopDaemon();
   open = await ws.open("alpha");
@@ -932,4 +938,152 @@ test("the per-Garden read-only switch persists and blocks every write with forbi
   });
   expect(renamedAfterOff.status).toBe(200);
   expect(renamedAfterOff.body.board).toMatchObject({ title: "Editable again", rev: 2 });
+});
+
+test("read-only toggle and template save log one change row, broadcast events and are not revertable", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const map = await boardForSpace(open, "map");
+  const wsClient = await connectWs(open.port, open.token);
+  try {
+    const toggledOn = await ws.api<{
+      settings: { read_only: boolean };
+      change_rev: number;
+    }>(open, `/api/gardens/${garden.id}/settings`, {
+      method: "PUT",
+      body: { read_only: true },
+      headers: agentHeaders("Settings Agent"),
+    });
+    expect(toggledOn.status).toBe(200);
+    expect(toggledOn.body.settings.read_only).toBe(true);
+    expect(typeof toggledOn.body.change_rev).toBe("number");
+    const changesAfterOn = await getChanges(open);
+    const onRow = changesAfterOn.changes.find((change) => change.rev === toggledOn.body.change_rev);
+    expect(onRow).toMatchObject({
+      actor: "Settings Agent",
+      actor_kind: "agent",
+      op: "garden.settings.update",
+      board_id: null,
+      node_id: null,
+      patch: { items: [], orders: [] },
+    });
+    expect(onRow?.patch.summary).toContain("read-only");
+    const onEvent = await wsClient.waitFor(
+      (event) =>
+        event.op === "garden.settings.update" && event.change_rev === toggledOn.body.change_rev,
+    );
+    expect(onEvent).toMatchObject({
+      garden_id: garden.id,
+      actor: "Settings Agent",
+      actor_kind: "agent",
+      changed: { boards: [], cards: [], edges: [] },
+    });
+
+    const toggledOff = await ws.api<{ settings: { read_only: boolean }; change_rev: number }>(
+      open,
+      `/api/gardens/${garden.id}/settings`,
+      { method: "PUT", body: { read_only: false } },
+    );
+    expect(toggledOff.status).toBe(200);
+    expect(toggledOff.body.settings.read_only).toBe(false);
+    const offRow = (await getChanges(open)).changes.find(
+      (change) => change.rev === toggledOff.body.change_rev,
+    );
+    expect(offRow).toMatchObject({
+      actor: "person",
+      actor_kind: "person",
+      op: "garden.settings.update",
+    });
+    await wsClient.waitFor(
+      (event) =>
+        event.op === "garden.settings.update" && event.change_rev === toggledOff.body.change_rev,
+    );
+
+    const revertSetting = await ws.api<ErrorBody>(
+      open,
+      `/api/gardens/${garden.id}/changes/${toggledOn.body.change_rev}/revert`,
+      { method: "POST", headers: agentHeaders("Settings Agent") },
+    );
+    expect(revertSetting.status).toBe(400);
+    expect(revertSetting.body.error?.code).toBe("invalid");
+    expect(revertSetting.body.error?.message).toContain("not an invertible");
+
+    const saved = await ws.api<{ template: { id: string; name: string }; change_rev: number }>(
+      open,
+      `/api/boards/${map.id}/templates`,
+      {
+        method: "POST",
+        body: { name: "Logged template" },
+        headers: agentHeaders("Template Agent"),
+      },
+    );
+    expect(saved.status).toBe(201);
+    expect(typeof saved.body.change_rev).toBe("number");
+    const saveRow = (await getChanges(open)).changes.find(
+      (change) => change.rev === saved.body.change_rev,
+    );
+    expect(saveRow).toMatchObject({
+      actor: "Template Agent",
+      actor_kind: "agent",
+      op: "template.save",
+      board_id: map.id,
+      patch: { items: [], orders: [] },
+    });
+    expect(saveRow?.patch.summary).toContain("Logged template");
+    const saveEvent = await wsClient.waitFor(
+      (event) => event.op === "template.save" && event.change_rev === saved.body.change_rev,
+    );
+    expect(saveEvent).toMatchObject({
+      garden_id: garden.id,
+      actor: "Template Agent",
+      actor_kind: "agent",
+      changed: { boards: [], cards: [], edges: [] },
+    });
+    const revertSave = await ws.api<ErrorBody>(
+      open,
+      `/api/gardens/${garden.id}/changes/${saved.body.change_rev}/revert`,
+      { method: "POST", headers: agentHeaders("Template Agent") },
+    );
+    expect(revertSave.status).toBe(400);
+    expect(revertSave.body.error?.code).toBe("invalid");
+    const templatesStill = await ws.api<{ templates: Array<{ name: string; source: string }> }>(
+      open,
+      `/api/gardens/${garden.id}/templates`,
+    );
+    expect(
+      templatesStill.body.templates.some(
+        (template) => template.source === "user" && template.name === "Logged template",
+      ),
+    ).toBe(true);
+
+    const createdCard = await createCard(open, map.id, {
+      kind: "sticky",
+      body: { text: "Undo me" },
+    });
+    const personSave = await ws.api<{ template: { id: string }; change_rev: number }>(
+      open,
+      `/api/boards/${map.id}/templates`,
+      { method: "POST", body: { name: "Skipped by undo" } },
+    );
+    expect(personSave.status).toBe(201);
+    const undo = await ws.api<{ ok: boolean; reverted_rev: number; rev: number }>(
+      open,
+      `/api/gardens/${garden.id}/undo`,
+      { method: "POST" },
+    );
+    expect(undo.status).toBe(200);
+    expect(undo.body.reverted_rev).toBeLessThan(personSave.body.change_rev);
+    expect((await ws.api<ErrorBody>(open, `/api/cards/${createdCard.id}`)).status).toBe(404);
+    const templatesAfterUndo = await ws.api<{ templates: Array<{ name: string; source: string }> }>(
+      open,
+      `/api/gardens/${garden.id}/templates`,
+    );
+    expect(
+      templatesAfterUndo.body.templates.some(
+        (template) => template.source === "user" && template.name === "Skipped by undo",
+      ),
+    ).toBe(true);
+  } finally {
+    wsClient.close();
+  }
 });

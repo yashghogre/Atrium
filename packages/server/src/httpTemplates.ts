@@ -5,11 +5,12 @@ import {
   saveBoardAsTemplate,
   UserTemplateError,
 } from "@atrium/core";
+import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
 import {
   decodePart,
   errorResponse,
-  findStoreForBoard,
+  findGardenForBoard,
   json,
   jsonError,
   readJsonObject,
@@ -49,10 +50,16 @@ export async function handleTemplateRoute(
       }
       const boardId = decodePart(boardTemplatesMatch[1] as string);
       const body = await readJsonObject(request);
-      const store = findStoreForBoard(ctx, boardId);
-      if (!store) throw new UserTemplateError("not_found", `Board ${boardId} was not found.`);
-      const template = saveBoardAsTemplate(store.database, boardId, body.name);
-      return json({ template }, 201);
+      const match = findGardenForBoard(ctx, boardId);
+      if (!match) throw new UserTemplateError("not_found", `Board ${boardId} was not found.`);
+      const result = saveBoardAsTemplate(
+        match.store.database,
+        boardId,
+        body.name,
+        actorFromRequest(request),
+      );
+      broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      return json({ template: result.template, change_rev: result.change.rev }, 201);
     }
 
     return null;

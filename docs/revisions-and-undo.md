@@ -30,6 +30,9 @@ order before/after so it can be inverted exactly.
   `x-atrium-actor: <label>`; the label comes from `ATRIUM_AGENT_LABEL` when set, otherwise the
   MCP handshake `clientInfo.name`, otherwise `"Agent"`.
 - Automatic Temporary Board expiry is logged as `actor: "system"`.
+- Flipping the per-Garden read-only switch logs one `garden.settings.update` row and saving a
+  Board as a Template logs one `template.save` row, each with its actor and one WebSocket `change`
+  event so other open UIs refresh settings and Template lists.
 - Read it with `GET /api/gardens/:id/changes?since=<changeRev>` (optional `board_id`, `limit`)
   or MCP `changes_since`.
 
@@ -47,6 +50,9 @@ incident edges removed with a Card.
   un-reverted own change. Agent and system changes are never selected. A newer edit to the
   same data returns `stale_rev`. The shortcut is ignored inside inputs, textareas and
   contenteditable elements so native text undo keeps working there.
+- `garden.settings.update` and `template.save` are logged and broadcast but are not invertible
+  document edits: `revert_change` on them fails with structured `invalid` and changes nothing,
+  and person undo skips them to undo the latest undoable edit instead.
 - Both endpoints append a new change row and broadcast it over WebSocket.
 
 ## Live updates and the conflict banner

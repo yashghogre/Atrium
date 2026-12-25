@@ -77,6 +77,9 @@ export interface ChangeEventData {
 
 export type HistoryErrorCode = "invalid" | "not_found" | "forbidden" | "stale_rev";
 
+/** Mutations that are logged and broadcast but are not invertible document edits. */
+export const NON_REVERTABLE_OPS = ["garden.settings.update", "template.save"] as const;
+
 export class HistoryError extends Error {
   readonly code: HistoryErrorCode;
 
@@ -861,6 +864,12 @@ export function revertChange(db: Database, rawRev: unknown, actor: Actor): Rever
         `Change ${rev} is itself a revert or undo and cannot be reverted.`,
       );
     }
+    if ((NON_REVERTABLE_OPS as readonly string[]).includes(row.op)) {
+      throw new HistoryError(
+        "invalid",
+        `Change ${rev} (${row.op}) is not an invertible document edit and cannot be reverted.`,
+      );
+    }
     if (row.reverted_by_rev !== null) {
       throw new HistoryError("invalid", `Change ${rev} was already reverted.`);
     }
@@ -872,10 +881,11 @@ export function revertChange(db: Database, rawRev: unknown, actor: Actor): Rever
 export function undoPersonChange(db: Database): RevertResult {
   assertGardenWritable(db);
   return inImmediateTransaction(db, () => {
+    const excludedOps = ["revert", "undo", ...NON_REVERTABLE_OPS].map((op) => `'${op}'`).join(", ");
     const row = db
       .query<ChangeRow, []>(
         `SELECT ${CHANGE_COLUMNS} FROM changes
-          WHERE actor_kind = 'person' AND reverted_by_rev IS NULL AND op NOT IN ('revert', 'undo')
+          WHERE actor_kind = 'person' AND reverted_by_rev IS NULL AND op NOT IN (${excludedOps})
           ORDER BY rev DESC LIMIT 1`,
       )
       .get();

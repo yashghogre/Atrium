@@ -54,8 +54,13 @@ export async function handleControlRoute(
         if (typeof body.read_only !== "boolean") {
           throw new CardError("invalid", "read_only must be true or false.");
         }
-        const settings = setGardenReadOnly(store.database, body.read_only);
-        return json({ garden_id: garden.id, settings });
+        const result = setGardenReadOnly(store.database, body.read_only, actorFromRequest(request));
+        broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
+        return json({
+          garden_id: garden.id,
+          settings: result.settings,
+          change_rev: result.change.rev,
+        });
       }
       return jsonError(405, "method_not_allowed", "Use GET or PUT.");
     }

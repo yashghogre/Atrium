@@ -3,9 +3,18 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { readAssetMeta } from "./assets";
 import { isMediaCardKind } from "./cards";
+import { assertGardenWritable } from "./gardenSettings";
+import {
+  type Actor,
+  type ChangeEventData,
+  type ChangeRecord,
+  eventForChange,
+  PERSON_ACTOR,
+  recordChange,
+} from "./history";
+import { withImmediateTransaction } from "./store";
 import { BUILTIN_TEMPLATES, type TemplateSummary } from "./templates";
 import type { BoardType, Space } from "./types";
-import { assertGardenWritable } from "./gardenSettings";
 
 export const MAX_USER_TEMPLATE_NAME_LENGTH = 80;
 
@@ -175,61 +184,83 @@ function validateName(db: Database, rawName: unknown): { name: string; nameKey: 
   return { name, nameKey };
 }
 
+export interface UserTemplateSaveResult {
+  template: TemplateSummary;
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
 /** Save a deep snapshot of one Board as a Garden-local, read-only user Template. */
 export function saveBoardAsTemplate(
   db: Database,
   boardId: string,
   rawName: unknown,
-): TemplateSummary {
+  actor: Actor = PERSON_ACTOR,
+): UserTemplateSaveResult {
   assertGardenWritable(db);
-  const board = db
-    .query<{ type: string; space: string; title: string }, [string]>(
-      "SELECT type, space, title FROM boards WHERE id = ?",
-    )
-    .get(boardId);
-  if (!board) {
-    throw new UserTemplateError("not_found", `Board ${boardId} was not found.`);
-  }
-  const { name, nameKey } = validateName(db, rawName);
+  return withImmediateTransaction(db, () => {
+    const board = db
+      .query<{ type: string; space: string; title: string }, [string]>(
+        "SELECT type, space, title FROM boards WHERE id = ?",
+      )
+      .get(boardId);
+    if (!board) {
+      throw new UserTemplateError("not_found", `Board ${boardId} was not found.`);
+    }
+    const { name, nameKey } = validateName(db, rawName);
 
-  const cards = db
-    .query<SnapshotCard, [string]>(
-      `SELECT id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
-              source_paths_json, verified_commit, status, tags_json
-         FROM nodes WHERE board_id = ? ORDER BY z ASC, id ASC`,
-    )
-    .all(boardId);
-  const edges = db
-    .query<SnapshotEdge, [string]>(
-      `SELECT id, from_id, to_id, label, style_json, meta_json
-         FROM edges WHERE board_id = ? ORDER BY rowid ASC`,
-    )
-    .all(boardId);
-  const diagrams = db
-    .query<SnapshotDiagram, [string]>(
-      `SELECT d.id, d.node_id, d.diagram_type, d.source_lang, d.source_text, d.source_hash,
-              d.graph_json, d.theme_json
-         FROM diagrams d
-         JOIN nodes n ON n.id = d.node_id
-        WHERE n.board_id = ?
-        ORDER BY d.rowid ASC`,
-    )
-    .all(boardId);
+    const cards = db
+      .query<SnapshotCard, [string]>(
+        `SELECT id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
+                source_paths_json, verified_commit, status, tags_json
+           FROM nodes WHERE board_id = ? ORDER BY z ASC, id ASC`,
+      )
+      .all(boardId);
+    const edges = db
+      .query<SnapshotEdge, [string]>(
+        `SELECT id, from_id, to_id, label, style_json, meta_json
+           FROM edges WHERE board_id = ? ORDER BY rowid ASC`,
+      )
+      .all(boardId);
+    const diagrams = db
+      .query<SnapshotDiagram, [string]>(
+        `SELECT d.id, d.node_id, d.diagram_type, d.source_lang, d.source_text, d.source_hash,
+                d.graph_json, d.theme_json
+           FROM diagrams d
+           JOIN nodes n ON n.id = d.node_id
+          WHERE n.board_id = ?
+          ORDER BY d.rowid ASC`,
+      )
+      .all(boardId);
 
-  const snapshot: UserTemplateSnapshot = {
-    version: 1,
-    board: { type: board.type, space: board.space, title: board.title },
-    cards,
-    edges,
-    diagrams,
-  };
-  const id = randomUUID();
-  const stamp = new Date().toISOString();
-  db.query(
-    `INSERT INTO user_templates (id, name, name_key, snapshot_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).run(id, name, nameKey, JSON.stringify(snapshot), stamp, stamp);
-  return summarize(id, name, snapshot);
+    const snapshot: UserTemplateSnapshot = {
+      version: 1,
+      board: { type: board.type, space: board.space, title: board.title },
+      cards,
+      edges,
+      diagrams,
+    };
+    const id = randomUUID();
+    const stamp = new Date().toISOString();
+    db.query(
+      `INSERT INTO user_templates (id, name, name_key, snapshot_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(id, name, nameKey, JSON.stringify(snapshot), stamp, stamp);
+    const template = summarize(id, name, snapshot);
+    const change = recordChange(db, {
+      actor,
+      op: "template.save",
+      board_id: boardId,
+      node_id: null,
+      patch: {
+        summary: `Saved Board "${board.title}" as template "${name}".`,
+        items: [],
+        orders: [],
+      },
+      createdAt: stamp,
+    });
+    return { template, change, event: eventForChange(change) };
+  });
 }
 
 /** List user Templates saved in this Garden. */

@@ -1000,6 +1000,28 @@ export const useAtrium = create<AtriumState>((set, get) => {
       if (event.actor_kind === "agent" && event.changed.cards.length > 0) {
         highlightAgentCards(event.changed.cards);
       }
+      if (event.op === "template.save") {
+        void apiGet<{ templates: TemplateSummary[] }>(
+          state.token,
+          `/api/gardens/${encodeURIComponent(event.garden_id)}/templates`,
+        )
+          .then((payload) => {
+            if (get().gardenId === event.garden_id) set({ templates: payload.templates });
+          })
+          .catch(() => {});
+        return;
+      }
+      if (event.op === "garden.settings.update") {
+        void apiGet<{ settings: GardenSettingsState }>(
+          state.token,
+          `/api/gardens/${encodeURIComponent(event.garden_id)}/settings`,
+        )
+          .then((payload) => {
+            if (get().gardenId === event.garden_id) set({ gardenSettings: payload.settings });
+          })
+          .catch(() => {});
+        return;
+      }
       if (event.op === "board.camera" || event.op === "board.touch") {
         if (typeof event.board_rev === "number" && event.board_id) {
           setBoardRev(event.board_id, event.board_rev);
