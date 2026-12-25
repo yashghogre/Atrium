@@ -13,12 +13,12 @@ export function FrameCard({ card }: { card: Card }) {
   const cards = useAtrium((state) => state.cards);
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(card.body.text);
+  const [draft, setDraft] = useState(card.body.text ?? "");
   const editingRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const stopDragRef = useRef<(() => void) | null>(null);
 
-  const title = card.body.text.trim();
+  const title = (card.body.text ?? "").trim();
   const displayTitle = title || "Frame";
   const columnStatus = statusForColumnTitle(title);
   const count = columnStatus
@@ -41,7 +41,7 @@ export function FrameCard({ card }: { card: Card }) {
   function beginEdit(): void {
     if (editingRef.current) return;
     editingRef.current = true;
-    setDraft(card.body.text);
+    setDraft(card.body.text ?? "");
     setEditing(true);
   }
 
@@ -50,7 +50,7 @@ export function FrameCard({ card }: { card: Card }) {
     editingRef.current = false;
     const text = draft;
     setEditing(false);
-    if (text !== card.body.text) {
+    if (text !== (card.body.text ?? "")) {
       void useAtrium.getState().saveCardPatch(card.id, { body: { text } });
     }
   }
@@ -58,7 +58,7 @@ export function FrameCard({ card }: { card: Card }) {
   function cancelEdit(): void {
     editingRef.current = false;
     setEditing(false);
-    setDraft(card.body.text);
+    setDraft(card.body.text ?? "");
   }
 
   function onEditorKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Board, Camera, CardKind } from "./api";
 import { BoardEdges } from "./BoardEdges";
 import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
+import { cloneChartData, DEFAULT_CHART_DATA } from "./charts";
 import { FrameCard } from "./FrameCard";
 import { PortalCard } from "./PortalCard";
 import { StatusSummary } from "./StatusSummary";
@@ -286,7 +287,7 @@ export function BoardCanvas() {
     setPortalPickerOpen(false);
     void useAtrium.getState().createCard({
       kind,
-      body: { text: meta.defaultText },
+      body: kind === "chart" ? cloneChartData(DEFAULT_CHART_DATA) : { text: meta.defaultText },
       x: position.x,
       y: position.y,
       w: meta.defaultW,

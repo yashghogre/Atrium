@@ -9,6 +9,13 @@ import {
   tagsSchema,
   verifiedCommitSchema,
 } from "./cardProperties";
+import {
+  type ChartData,
+  type ChartRow,
+  type ChartType,
+  chartDataSchema,
+  DEFAULT_CHART_DATA,
+} from "./charts";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -33,7 +40,15 @@ export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
 /** Frames group Cards on one Board; Portals jump to another Board. */
 export const EXTRA_CARD_KINDS = ["frame", "portal"] as const;
 
-export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS, ...EXTRA_CARD_KINDS] as const;
+/** Chart Cards hold inline bar, line or pie data in their body. */
+export const CHART_CARD_KIND = "chart" as const;
+
+export const CARD_KINDS = [
+  ...TEXT_CARD_KINDS,
+  ...MEDIA_CARD_KINDS,
+  ...EXTRA_CARD_KINDS,
+  CHART_CARD_KIND,
+] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
 const NON_MEDIA_CARD_KINDS = [...TEXT_CARD_KINDS, ...EXTRA_CARD_KINDS] as const;
@@ -52,6 +67,7 @@ export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   heading: { w: 340, h: 90 },
   code: { w: 340, h: 200 },
   table: { w: 360, h: 200 },
+  chart: { w: 360, h: 260 },
   image: { w: 320, h: 240 },
   gif: { w: 320, h: 240 },
   voice: { w: 320, h: 150 },
@@ -62,13 +78,18 @@ export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
 };
 
 export interface CardBody {
-  text: string;
+  /** Text Cards and media captions. Chart Cards omit text and carry chart fields instead. */
+  text?: string;
   /** SHA-256 Asset id for media Cards. */
   asset_id?: string;
   /** Original file name for media Cards. */
   filename?: string;
   /** Target Board id for Portal Cards. */
   target_board_id?: string | null;
+  /** Inline Chart data: chartType, columns and rows live directly on the body. */
+  chartType?: ChartType;
+  columns?: [string, string];
+  rows?: ChartRow[];
 }
 
 export interface CardBodyInput {
@@ -76,6 +97,9 @@ export interface CardBodyInput {
   target_board_id?: string | null;
   asset_id?: string;
   filename?: string;
+  chartType?: ChartType;
+  columns?: [string, string];
+  rows?: ChartRow[];
 }
 
 export type CardStyle = Record<string, unknown>;
@@ -233,11 +257,25 @@ const mediaCardCreateSchema = z
   })
   .strict();
 
-const cardCreateSchema = z.union([textCardCreateSchema, mediaCardCreateSchema]);
+const chartCardCreateSchema = z
+  .object({
+    kind: z.literal(CHART_CARD_KIND),
+    body: chartDataSchema,
+    ...geometryFields,
+    ...propertyFields,
+  })
+  .strict();
+
+const cardCreateSchema = z.union([
+  textCardCreateSchema,
+  mediaCardCreateSchema,
+  chartCardCreateSchema,
+]);
 
 const cardPatchSchema = z
   .object({
-    body: z.union([cardBodyPatchSchema, mediaBodyPatchSchema]).optional(),
+    // Each Card kind validates its own body shape once the stored kind is known.
+    body: z.unknown().optional(),
     ...geometryFields,
     ...propertyFields,
   })
@@ -327,10 +365,23 @@ const NODE_COLUMNS = `id, board_id, kind, x, y, w, h, rot, z, parent_id, body_js
 export function toCardDto(row: CardRow): CardDto {
   const body = parseJsonObject(row.body_json);
   const kind = row.kind as CardKind;
-  const cardBody: CardBody = { text: typeof body.text === "string" ? body.text : "" };
-  if (isMediaCardKind(kind)) {
-    if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
-    if (typeof body.filename === "string") cardBody.filename = body.filename;
+  let cardBody: CardBody;
+  if (kind === CHART_CARD_KIND) {
+    const parsed = chartDataSchema.safeParse(body);
+    const chart: ChartData = parsed.success
+      ? parsed.data
+      : {
+          chartType: DEFAULT_CHART_DATA.chartType,
+          columns: [...DEFAULT_CHART_DATA.columns],
+          rows: DEFAULT_CHART_DATA.rows.map((item) => ({ ...item })),
+        };
+    cardBody = { chartType: chart.chartType, columns: chart.columns, rows: chart.rows };
+  } else {
+    cardBody = { text: typeof body.text === "string" ? body.text : "" };
+    if (isMediaCardKind(kind)) {
+      if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
+      if (typeof body.filename === "string") cardBody.filename = body.filename;
+    }
   }
   if (kind === "portal") {
     cardBody.target_board_id =
@@ -475,7 +526,10 @@ export function createCards(
       validateParent(db, boardId, input.kind, parentId);
       const bodyInput = input.body as CardBodyInput | undefined;
       let body: CardBody;
-      if (input.kind === "portal") {
+      if (input.kind === CHART_CARD_KIND) {
+        const chart = parseOrThrow(chartDataSchema, input.body, "body");
+        body = { chartType: chart.chartType, columns: chart.columns, rows: chart.rows };
+      } else if (input.kind === "portal") {
         const target = validatePortalTarget(db, boardId, bodyInput?.target_board_id);
         body = { text: bodyInput?.text ?? "", target_board_id: target };
       } else if (isMediaCardKind(input.kind)) {
@@ -564,15 +618,22 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
       const patchBodyInput = item.patch.body as CardBodyInput | undefined;
 
       let body: CardBody;
-      if (row.kind === "portal") {
+      if (row.kind === CHART_CARD_KIND) {
+        body =
+          item.patch.body !== undefined
+            ? parseOrThrow(chartDataSchema, item.patch.body, "body")
+            : existing.body;
+      } else if (row.kind === "portal") {
+        const patchBody =
+          patchBodyInput !== undefined
+            ? parseOrThrow(cardBodyPatchSchema, patchBodyInput, "body")
+            : undefined;
         const currentTarget = existing.body.target_board_id ?? null;
         const nextTarget =
-          patchBodyInput?.target_board_id !== undefined
-            ? patchBodyInput.target_board_id
-            : currentTarget;
+          patchBody?.target_board_id !== undefined ? patchBody.target_board_id : currentTarget;
         const target = validatePortalTarget(db, row.board_id, nextTarget);
         body = {
-          text: patchBodyInput?.text ?? existing.body.text,
+          text: patchBody?.text ?? existing.body.text,
           target_board_id: target,
         };
       } else if (isMediaCardKind(row.kind)) {
@@ -587,7 +648,7 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
           }
           const filename = patchBody.filename ?? existing.body.filename;
           body = {
-            text: patchBody.text ?? existing.body.text,
+            text: patchBody.text ?? existing.body.text ?? "",
             asset_id: assetId,
             ...(filename !== undefined ? { filename } : {}),
           };

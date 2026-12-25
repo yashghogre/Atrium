@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Card } from "./api";
 import { isMediaKind, kindMeta } from "./cardKinds";
 import { cardAccent } from "./cardStyle";
+import { ChartSvg } from "./ChartCard";
+import { chartDataFromBody, chartTypeLabel } from "./charts";
 import { findFrameForCard } from "./frameGeometry";
 import { MediaBody } from "./MediaCard";
 import { STATUS_LABELS } from "./status";
@@ -70,9 +72,12 @@ export function TextCard({ card }: { card: Card }) {
   const meta = kindMeta(card.kind);
   const accent = cardAccent(card.style);
   const media = isMediaKind(card.kind);
+  const chart = card.kind === "chart";
+  const chartData = chart ? chartDataFromBody(card.body) : null;
+  const locked = media || chart;
   const selected = useAtrium((state) => state.selectedCardId === card.id);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(card.body.text);
+  const [draft, setDraft] = useState(card.body.text ?? "");
   const editingRef = useRef(false);
   const rootRef = useRef<HTMLElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -92,9 +97,9 @@ export function TextCard({ card }: { card: Card }) {
   }, [editing]);
 
   function beginEdit(): void {
-    if (media || editingRef.current) return;
+    if (locked || editingRef.current) return;
     editingRef.current = true;
-    setDraft(card.body.text);
+    setDraft(card.body.text ?? "");
     setEditing(true);
   }
 
@@ -103,7 +108,7 @@ export function TextCard({ card }: { card: Card }) {
     editingRef.current = false;
     const text = draft;
     setEditing(false);
-    if (text !== card.body.text) {
+    if (text !== (card.body.text ?? "")) {
       void useAtrium.getState().saveCardText(card.id, text);
     }
   }
@@ -111,7 +116,7 @@ export function TextCard({ card }: { card: Card }) {
   function cancelEdit(): void {
     editingRef.current = false;
     setEditing(false);
-    setDraft(card.body.text);
+    setDraft(card.body.text ?? "");
   }
 
   function onEditorKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>): void {
@@ -177,7 +182,7 @@ export function TextCard({ card }: { card: Card }) {
           if ((latest.parent_id ?? null) !== frameId) patch.parent_id = frameId;
           void useAtrium.getState().saveCardPatch(card.id, patch);
         }
-      } else if (wasSelected && !wasEditing && !media) {
+      } else if (wasSelected && !wasEditing && !locked) {
         beginEdit();
       }
     };
@@ -189,7 +194,7 @@ export function TextCard({ card }: { card: Card }) {
   }
 
   function onDoubleClick(event: React.MouseEvent<HTMLElement>): void {
-    if (media) return;
+    if (locked) return;
     const target = event.target as Element;
     if (target.closest("textarea, input, button")) return;
     event.stopPropagation();
@@ -277,7 +282,11 @@ export function TextCard({ card }: { card: Card }) {
     window.addEventListener("pointercancel", onUp);
   }
 
-  const labelText = media ? card.body.text || card.body.filename || "" : card.body.text;
+  const labelText = chartData
+    ? `${chartTypeLabel(chartData.chartType).toLowerCase()} chart`
+    : media
+      ? card.body.text || card.body.filename || ""
+      : (card.body.text ?? "");
 
   return (
     <article
@@ -303,6 +312,8 @@ export function TextCard({ card }: { card: Card }) {
       <div className="cardBody">
         {media ? (
           <MediaBody card={card} />
+        ) : chartData ? (
+          <ChartSvg data={chartData} />
         ) : editing ? (
           <textarea
             ref={editorRef}
@@ -318,7 +329,7 @@ export function TextCard({ card }: { card: Card }) {
             onKeyDown={onEditorKeyDown}
           />
         ) : (
-          <CardText kind={card.kind} text={card.body.text} />
+          <CardText kind={card.kind} text={card.body.text ?? ""} />
         )}
       </div>
       {card.status || card.tags.length > 0 || card.source_paths.length > 0 ? (

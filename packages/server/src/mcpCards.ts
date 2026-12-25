@@ -41,7 +41,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Get card",
       description:
-        "Read one Card by id: kind, text body, position, size, rotation, style, status, tags, source link (paths and verified commit), Frame parent, Portal target, revision, outgoing edges, incoming backlinks and neighbouring Cards. Media Cards (image, gif, voice, video, file/pdf) also include a `media` field with their Asset metadata (mime, size, dimensions, duration_ms, filename). Uses the Garden for the current project folder unless garden_id is given.",
+        'Read one Card by id: kind, body, position, size, rotation, style, status, tags, source link (paths and verified commit), Frame parent, Portal target, revision, outgoing edges, incoming backlinks and neighbouring Cards. Text Cards return `body.text`; Chart Cards return inline `body = { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }`; Media Cards (image, gif, voice, video, file/pdf) also include a `media` field with their Asset metadata (mime, size, dimensions, duration_ms, filename). Uses the Garden for the current project folder unless garden_id is given.',
       inputSchema: {
         garden_id: z
           .string()
@@ -89,7 +89,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Create cards",
       description:
-        "Create one or more Cards on a Board. Text kinds take { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }: sticky, note, question, decision, source, link, heading, code, table. Frame and Portal kinds also take body { text }; Portals need body.target_board_id pointing at another Board; parent_id attaches a Card to a Frame on the same Board. Media kinds (image, gif, voice, video, file/pdf) take { kind, asset_id?, file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? } or body { asset_id, text?, filename? }. Relative file_path resolves against the Garden folder; the file is read, stored once by SHA-256 and linked as an Asset. Voice Cards reference an audio Asset and have no transcript. Status is todo, in progress, blocked, done or null; tags are non-empty strings; a source link is source_paths plus the verified_commit it was checked at (a commit needs at least one path).",
+        'Create one or more Cards on a Board. Text kinds take { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }: sticky, note, question, decision, source, link, heading, code, table. Chart Cards take { kind: "chart", body: { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }, x?, y?, ... }: exactly two non-empty column names, at least one row with a non-empty label and finite numeric value; pie values must be zero or greater with a positive total, and rows have no extra fields. Frame and Portal kinds also take body { text }; Portals need body.target_board_id pointing at another Board; parent_id attaches a Card to a Frame on the same Board. Media kinds (image, gif, voice, video, file/pdf) take { kind, asset_id?, file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? } or body { asset_id, text?, filename? }. Relative file_path resolves against the Garden folder; the file is read, stored once by SHA-256 and linked as an Asset. Voice Cards reference an audio Asset and have no transcript. Status is todo, in progress, blocked, done or null; tags are non-empty strings; a source link is source_paths plus the verified_commit it was checked at (a commit needs at least one path).',
       inputSchema: {
         garden_id: z
           .string()
@@ -99,7 +99,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
         nodes: z
           .unknown()
           .describe(
-            "Array of Cards to create. Text: { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Frame/Portal: { kind, body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Media: { kind: image|gif|voice|video|file/pdf, asset_id? or file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }.",
+            'Array of Cards to create. Text: { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Chart: { kind: "chart", body: { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] }, ... }. Frame/Portal: { kind, body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Media: { kind: image|gif|voice|video|file/pdf, asset_id? or file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }.',
           ),
       },
       annotations: { readOnlyHint: false },
@@ -123,7 +123,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        "Update one or more Cards. Each update takes { id, patch: { body?: { text, target_board_id?, asset_id?, filename? }, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Media Card bodies (image, gif, voice, video, file/pdf) may change text (caption), filename or asset_id. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.",
+        'Update one or more Cards. Each update takes { id, patch: { body?, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. Text Cards replace `body` with { text }; Portal Cards use { text?, target_board_id? }; Chart Cards replace `body` with the full inline data { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] } using the same strict validation as create_nodes. Media Card bodies (image, gif, voice, video, file/pdf) may change text (caption), filename or asset_id. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.',
       inputSchema: {
         garden_id: z
           .string()

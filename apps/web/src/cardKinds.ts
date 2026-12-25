@@ -131,6 +131,16 @@ export const CARD_KINDS: CardKindMeta[] = [
     minH: 110,
   },
   {
+    kind: "chart",
+    label: "Chart",
+    hint: "Bar, line or pie chart",
+    defaultW: 360,
+    defaultH: 260,
+    defaultText: "",
+    minW: 220,
+    minH: 160,
+  },
+  {
     kind: "frame",
     label: "Frame",
     hint: "Group cards on this board",
