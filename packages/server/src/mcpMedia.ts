@@ -5,9 +5,10 @@ import type { CardToolDeps } from "./mcpCards";
 import type { DaemonRuntime } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
-function mediaClass(meta: AssetMetaDto): "gif" | "image" | "video" | "pdf" | "file" {
+function mediaClass(meta: AssetMetaDto): "gif" | "image" | "audio" | "video" | "pdf" | "file" {
   if (meta.mime === "image/gif") return "gif";
   if (meta.mime.startsWith("image/")) return "image";
+  if (meta.mime.startsWith("audio/")) return "audio";
   if (meta.mime.startsWith("video/")) return "video";
   if (meta.mime === "application/pdf") return "pdf";
   return "file";
@@ -44,7 +45,7 @@ export function registerMediaTools(server: McpServer, deps: CardToolDeps): void 
     {
       title: "Get media Asset",
       description:
-        "Read one media Asset by its SHA-256 id: metadata (mime, size, width, height, duration, filename, transcript, media_class) plus an image content block for image and GIF Assets. Video, PDF and other files return metadata only.",
+        "Read one media Asset by its SHA-256 id: metadata (mime, size, width, height, duration_ms, filename, media_class) plus an image content block for image and GIF Assets. Audio Assets (voice notes) return metadata with duration_ms and media_class audio; v0.1.0 does not transcribe audio, so transcript is always null. Video, PDF and other files return metadata only.",
       inputSchema: {
         garden_id: z
           .string()

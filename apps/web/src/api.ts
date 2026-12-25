@@ -23,7 +23,7 @@ export interface Board {
   updated_at: string;
 }
 
-export type MediaCardKind = "image" | "gif" | "video" | "file/pdf";
+export type MediaCardKind = "image" | "gif" | "voice" | "video" | "file/pdf";
 
 export type CardKind =
   | "sticky"
@@ -172,9 +172,17 @@ async function throwApiError(response: Response): Promise<never> {
 }
 
 /** Upload file bytes to a Garden's Asset store (content-addressed and deduplicated). */
-export async function uploadAsset(token: string, gardenId: string, file: File): Promise<AssetMeta> {
+export async function uploadAsset(
+  token: string,
+  gardenId: string,
+  file: File,
+  options: { durationMs?: number } = {},
+): Promise<AssetMeta> {
   const params = new URLSearchParams();
   if (file.name) params.set("filename", file.name);
+  if (options.durationMs !== undefined && Number.isFinite(options.durationMs)) {
+    params.set("duration_ms", String(Math.max(0, Math.round(options.durationMs))));
+  }
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
   if (file.type) headers["content-type"] = file.type;
   const query = params.toString();

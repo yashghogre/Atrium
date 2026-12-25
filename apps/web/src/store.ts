@@ -60,6 +60,7 @@ interface AtriumState {
   selectCard: (cardId: string | null) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
   createMediaFromFile: (file: File, x: number, y: number) => Promise<Card | null>;
+  saveVoiceCard: (blob: Blob, durationMs: number, x: number, y: number) => Promise<Card | null>;
   patchCardLocal: (
     cardId: string,
     patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "rot">>,
@@ -99,6 +100,14 @@ function pickGarden(gardens: Garden[], requested: string | null): Garden | null 
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function audioExtension(mime: string): string {
+  if (mime === "audio/ogg") return "ogg";
+  if (mime === "audio/mp4" || mime === "audio/x-m4a") return "m4a";
+  if (mime === "audio/mpeg") return "mp3";
+  if (mime === "audio/wav" || mime === "audio/x-wav") return "wav";
+  return "webm";
 }
 
 export const useAtrium = create<AtriumState>((set, get) => {
@@ -379,6 +388,33 @@ export const useAtrium = create<AtriumState>((set, get) => {
         });
       } catch (error) {
         reportCardError(`Couldn't add the media: ${errorMessage(error)}`);
+        return null;
+      }
+    },
+
+    saveVoiceCard: async (blob, durationMs, x, y) => {
+      const { token, gardenId, activeBoard } = get();
+      if (!token || !gardenId || !activeBoard) return null;
+      try {
+        const mime = blob.type.split(";")[0]?.trim().toLowerCase() || "audio/webm";
+        const filename = `voice-note.${audioExtension(mime)}`;
+        const file = new File([blob], filename, { type: mime });
+        const asset = await uploadAsset(token, gardenId, file, { durationMs });
+        const meta = kindMeta("voice");
+        return await get().createCard({
+          kind: "voice",
+          body: {
+            text: "",
+            asset_id: asset.id,
+            filename: asset.filename ?? filename,
+          },
+          x,
+          y,
+          w: meta.defaultW,
+          h: meta.defaultH,
+        });
+      } catch (error) {
+        reportCardError(`Couldn't save the voice note: ${errorMessage(error)}`);
         return null;
       }
     },

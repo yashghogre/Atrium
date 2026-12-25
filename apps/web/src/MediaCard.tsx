@@ -114,6 +114,18 @@ export function MediaBody({ card }: { card: Card }) {
   let preview: ReactNode;
   if (error || loading || !url) {
     preview = <LoadingOrError loading={loading} error={error} />;
+  } else if (card.kind === "voice") {
+    preview = (
+      // biome-ignore lint/a11y/useMediaCaption: voice notes have no caption track and no transcript in v0.1.0
+      <audio
+        className="mediaAudio"
+        src={url}
+        controls
+        preload="metadata"
+        aria-label="Voice note audio"
+        data-card-control
+      />
+    );
   } else if (card.kind === "video") {
     // biome-ignore lint/a11y/useMediaCaption: user-uploaded videos have no caption track in v0.1.0
     preview = <video className="mediaVideo" src={url} controls preload="metadata" />;
