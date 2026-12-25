@@ -122,6 +122,26 @@ export const CARD_KINDS: CardKindMeta[] = [
     minW: 180,
     minH: 110,
   },
+  {
+    kind: "frame",
+    label: "Frame",
+    hint: "Group cards on this board",
+    defaultW: 240,
+    defaultH: 400,
+    defaultText: "Frame",
+    minW: 120,
+    minH: 120,
+  },
+  {
+    kind: "portal",
+    label: "Portal",
+    hint: "Jump to another board",
+    defaultW: 280,
+    defaultH: 120,
+    defaultText: "",
+    minW: 180,
+    minH: 90,
+  },
 ];
 
 const FRAME_META: CardKindMeta = {

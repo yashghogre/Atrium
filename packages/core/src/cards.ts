@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { ASSET_ID_RE, readAssetMeta } from "./assets";
 import {
   type CardStatus,
   cardStatusSchema,
@@ -8,7 +9,6 @@ import {
   tagsSchema,
   verifiedCommitSchema,
 } from "./cardProperties";
-import { ASSET_ID_RE, readAssetMeta } from "./assets";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -30,14 +30,19 @@ export const FRAME_CARD_KIND = "frame" as const;
 export const MEDIA_CARD_KINDS = ["image", "gif", "video", "file/pdf"] as const;
 export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
 
-export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS] as const;
-export type CardKind = TextCardKind | MediaCardKind | typeof FRAME_CARD_KIND;
+/** Frames group Cards on one Board; Portals jump to another Board. */
+export const EXTRA_CARD_KINDS = ["frame", "portal"] as const;
+
+export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS, ...EXTRA_CARD_KINDS] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
+
+const NON_MEDIA_CARD_KINDS = [...TEXT_CARD_KINDS, ...EXTRA_CARD_KINDS] as const;
 
 export function isMediaCardKind(kind: string): kind is MediaCardKind {
   return (MEDIA_CARD_KINDS as readonly string[]).includes(kind);
 }
 
-export const CARD_DIMENSIONS: Record<TextCardKind | MediaCardKind, { w: number; h: number }> = {
+export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   sticky: { w: 240, h: 170 },
   note: { w: 270, h: 180 },
   question: { w: 260, h: 160 },
@@ -51,6 +56,8 @@ export const CARD_DIMENSIONS: Record<TextCardKind | MediaCardKind, { w: number; 
   gif: { w: 320, h: 240 },
   video: { w: 360, h: 240 },
   "file/pdf": { w: 300, h: 180 },
+  frame: { w: 420, h: 300 },
+  portal: { w: 280, h: 120 },
 };
 
 export interface CardBody {
@@ -58,6 +65,15 @@ export interface CardBody {
   /** SHA-256 Asset id for media Cards. */
   asset_id?: string;
   /** Original file name for media Cards. */
+  filename?: string;
+  /** Target Board id for Portal Cards. */
+  target_board_id?: string | null;
+}
+
+export interface CardBodyInput {
+  text?: string;
+  target_board_id?: string | null;
+  asset_id?: string;
   filename?: string;
 }
 
@@ -106,7 +122,7 @@ export class CardError extends Error {
 
 export interface CardCreateInput {
   kind: CardKind;
-  body?: CardBody;
+  body?: CardBodyInput;
   x?: number;
   y?: number;
   w?: number;
@@ -121,7 +137,7 @@ export interface CardCreateInput {
 }
 
 export interface CardPatch {
-  body?: CardBody;
+  body?: CardBodyInput;
   x?: number;
   y?: number;
   w?: number;
@@ -146,11 +162,17 @@ export interface DeletedCard {
   rev: number;
 }
 
-const textBodySchema = z
+const cardBodySchema = z
   .object({
-    text: z.string().max(100_000),
+    text: z.string().max(100_000).optional(),
+    target_board_id: z.string().min(1).nullable().optional(),
   })
   .strict();
+
+const cardBodyPatchSchema = cardBodySchema.refine(
+  (body) => body.text !== undefined || body.target_board_id !== undefined,
+  { message: "At least one body field is required." },
+);
 
 const mediaBodyCreateSchema = z
   .object({
@@ -194,8 +216,8 @@ const propertyFields = {
 
 const textCardCreateSchema = z
   .object({
-    kind: z.enum(TEXT_CARD_KINDS),
-    body: textBodySchema.optional(),
+    kind: z.enum(NON_MEDIA_CARD_KINDS),
+    body: cardBodySchema.optional(),
     ...geometryFields,
     ...propertyFields,
   })
@@ -214,7 +236,7 @@ const cardCreateSchema = z.union([textCardCreateSchema, mediaCardCreateSchema]);
 
 const cardPatchSchema = z
   .object({
-    body: z.union([textBodySchema, mediaBodyPatchSchema]).optional(),
+    body: z.union([cardBodyPatchSchema, mediaBodyPatchSchema]).optional(),
     ...geometryFields,
     ...propertyFields,
   })
@@ -309,6 +331,10 @@ export function toCardDto(row: CardRow): CardDto {
     if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
     if (typeof body.filename === "string") cardBody.filename = body.filename;
   }
+  if (kind === "portal") {
+    cardBody.target_board_id =
+      typeof body.target_board_id === "string" ? body.target_board_id : null;
+  }
   return {
     id: row.id,
     board_id: row.board_id,
@@ -351,26 +377,49 @@ export function boardExists(db: Database, boardId: string): boolean {
   return row !== null;
 }
 
-/** A Card's Frame must be another Card of kind frame on the same Board. */
-function validateParentFrame(
+function validatePortalTarget(
   db: Database,
   boardId: string,
-  parentId: string,
-  cardId: string | null,
+  targetBoardId: string | null | undefined,
+): string {
+  if (!targetBoardId) {
+    throw new CardError("invalid", "A Portal needs a target_board_id.");
+  }
+  if (targetBoardId === boardId) {
+    throw new CardError("invalid", "A Portal cannot target its own Board.");
+  }
+  if (!boardExists(db, targetBoardId)) {
+    throw new CardError("not_found", `Target Board ${targetBoardId} was not found in this Garden.`);
+  }
+  return targetBoardId;
+}
+
+/** A Card's Frame must be a frame Card on the same Board; Frames cannot be nested. */
+function validateParent(
+  db: Database,
+  boardId: string,
+  kind: string,
+  parentId: string | null,
+  selfId?: string,
 ): void {
-  if (cardId !== null && parentId === cardId) {
-    throw new CardError("invalid", "A card cannot belong to itself.");
+  if (parentId === null) return;
+  if (kind === "frame") {
+    throw new CardError("invalid", "Frames cannot be nested inside another Frame.");
+  }
+  if (selfId !== undefined && parentId === selfId) {
+    throw new CardError("invalid", "A Card cannot be its own Frame.");
   }
   const parent = db
     .query<{ board_id: string; kind: string }, [string]>(
       "SELECT board_id, kind FROM nodes WHERE id = ?",
     )
     .get(parentId);
-  if (!parent || parent.board_id !== boardId) {
-    throw new CardError("invalid", `Frame ${parentId} was not found on this board.`);
+  if (!parent) throw new CardError("not_found", `Frame ${parentId} was not found.`);
+  if (parent.board_id !== boardId) {
+    throw new CardError("invalid", `Frame ${parentId} must belong to the same Board.`);
   }
   if (parent.kind !== FRAME_CARD_KIND) {
-    throw new CardError("invalid", `Card ${parentId} is not a frame.`);
+    throw new CardError("invalid", `Frame ${parentId} is not a Frame.`);
   }
 }
 
@@ -421,26 +470,32 @@ export function createCards(
       if (verifiedCommit !== null && sourcePaths.length === 0) {
         throw new CardError("invalid", "verified_commit requires at least one source path.");
       }
-      if (input.parent_id) validateParentFrame(db, boardId, input.parent_id, null);
+      const parentId = input.parent_id ?? null;
+      validateParent(db, boardId, input.kind, parentId);
+      const bodyInput = input.body as CardBodyInput | undefined;
+      let body: CardBody;
+      if (input.kind === "portal") {
+        const target = validatePortalTarget(db, boardId, bodyInput?.target_board_id);
+        body = { text: bodyInput?.text ?? "", target_board_id: target };
+      } else if (isMediaCardKind(input.kind)) {
+        const mediaBody = bodyInput as { asset_id: string; text?: string; filename?: string };
+        if (!readAssetMeta(db, mediaBody.asset_id)) {
+          throw new CardError("not_found", `Asset ${mediaBody.asset_id} was not found.`);
+        }
+        body = {
+          text: mediaBody.text ?? "",
+          asset_id: mediaBody.asset_id,
+          ...(mediaBody.filename ? { filename: mediaBody.filename } : {}),
+        };
+      } else {
+        if (bodyInput?.target_board_id !== undefined) {
+          throw new CardError("invalid", "Only Portal cards can set target_board_id.");
+        }
+        body = { text: bodyInput?.text ?? "" };
+      }
       const id = randomUUID();
       const dimensions = CARD_DIMENSIONS[input.kind];
       nextZ += 1;
-      let bodyJson: string;
-      if (isMediaCardKind(input.kind)) {
-        const body = input.body as { asset_id: string; text?: string; filename?: string };
-        if (!readAssetMeta(db, body.asset_id)) {
-          throw new CardError("not_found", `Asset ${body.asset_id} was not found.`);
-        }
-        bodyJson = JSON.stringify({
-          asset_id: body.asset_id,
-          text: body.text ?? "",
-          ...(body.filename ? { filename: body.filename } : {}),
-        });
-      } else {
-        bodyJson = JSON.stringify({
-          text: (input.body as { text?: string } | undefined)?.text ?? "",
-        });
-      }
       insert.run(
         id,
         boardId,
@@ -451,8 +506,8 @@ export function createCards(
         input.h ?? dimensions.h,
         input.rot ?? 0,
         nextZ,
-        input.parent_id ?? null,
-        bodyJson,
+        parentId,
+        JSON.stringify(body),
         JSON.stringify(input.style ?? {}),
         JSON.stringify(sourcePaths),
         verifiedCommit,
@@ -480,7 +535,18 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
            rev = ?, updated_by = ?, updated_at = ?
        WHERE id = ?`,
     );
+    const moveMember = db.query(
+      `UPDATE nodes
+       SET x = x + ?, y = y + ?, rev = rev + 1, updated_by = ?, updated_at = ?
+       WHERE parent_id = ?`,
+    );
+    const memberIdsQuery = db.query<{ id: string }, [string]>(
+      "SELECT id FROM nodes WHERE parent_id = ? ORDER BY z ASC, id ASC",
+    );
     const resultIds: string[] = [];
+    const addId = (id: string) => {
+      if (!resultIds.includes(id)) resultIds.push(id);
+    };
     for (const item of updates) {
       const row = select.get(item.id);
       if (!row) throw new CardError("not_found", `Card ${item.id} was not found.`);
@@ -491,10 +557,26 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
         );
       }
       const existing = toCardDto(row);
+      const nextParentId =
+        item.patch.parent_id !== undefined ? item.patch.parent_id : existing.parent_id;
+      validateParent(db, row.board_id, row.kind, nextParentId, item.id);
+      const patchBodyInput = item.patch.body as CardBodyInput | undefined;
+
       let body: CardBody;
-      if (item.patch.body !== undefined) {
-        if (isMediaCardKind(existing.kind)) {
-          const patchBody = parseOrThrow(mediaBodyPatchSchema, item.patch.body, "body");
+      if (row.kind === "portal") {
+        const currentTarget = existing.body.target_board_id ?? null;
+        const nextTarget =
+          patchBodyInput?.target_board_id !== undefined
+            ? patchBodyInput.target_board_id
+            : currentTarget;
+        const target = validatePortalTarget(db, row.board_id, nextTarget);
+        body = {
+          text: patchBodyInput?.text ?? existing.body.text,
+          target_board_id: target,
+        };
+      } else if (isMediaCardKind(row.kind)) {
+        if (patchBodyInput !== undefined) {
+          const patchBody = parseOrThrow(mediaBodyPatchSchema, patchBodyInput, "body");
           const assetId = patchBody.asset_id ?? existing.body.asset_id;
           if (!assetId) {
             throw new CardError("invalid", `Media Card ${existing.id} has no Asset reference.`);
@@ -509,12 +591,20 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
             ...(filename !== undefined ? { filename } : {}),
           };
         } else {
-          const patchBody = parseOrThrow(textBodySchema, item.patch.body, "body");
-          body = { text: patchBody.text };
+          body = existing.body;
         }
       } else {
-        body = existing.body;
+        if (patchBodyInput?.target_board_id !== undefined) {
+          throw new CardError("invalid", "Only Portal cards can set target_board_id.");
+        }
+        if (patchBodyInput !== undefined) {
+          const patchBody = parseOrThrow(cardBodyPatchSchema, patchBodyInput, "body");
+          body = { text: patchBody.text ?? existing.body.text };
+        } else {
+          body = existing.body;
+        }
       }
+
       const style = item.patch.style ? { ...existing.style, ...item.patch.style } : existing.style;
       const status = item.patch.status !== undefined ? item.patch.status : existing.status;
       const tags = item.patch.tags ?? existing.tags;
@@ -533,23 +623,17 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
       if (verifiedCommit !== null && sourcePaths.length === 0) {
         throw new CardError("invalid", "verified_commit requires at least one source path.");
       }
-      const parentId =
-        item.patch.parent_id !== undefined ? item.patch.parent_id : existing.parent_id;
-      if (item.patch.parent_id !== undefined && parentId !== null) {
-        if (existing.kind === FRAME_CARD_KIND) {
-          throw new CardError("invalid", "Frames cannot belong to another frame.");
-        }
-        validateParentFrame(db, row.board_id, parentId, item.id);
-      }
+      const x = item.patch.x ?? existing.x;
+      const y = item.patch.y ?? existing.y;
       update.run(
         JSON.stringify(body),
         JSON.stringify(style),
-        item.patch.x ?? existing.x,
-        item.patch.y ?? existing.y,
+        x,
+        y,
         item.patch.w ?? existing.w,
         item.patch.h ?? existing.h,
         item.patch.rot ?? existing.rot,
-        parentId,
+        nextParentId,
         status,
         JSON.stringify(tags),
         JSON.stringify(sourcePaths),
@@ -559,7 +643,13 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
         now,
         item.id,
       );
-      resultIds.push(item.id);
+      addId(item.id);
+      if (row.kind === "frame" && (x !== existing.x || y !== existing.y)) {
+        const dx = x - existing.x;
+        const dy = y - existing.y;
+        moveMember.run(dx, dy, actor, now, item.id);
+        for (const member of memberIdsQuery.all(item.id)) addId(member.id);
+      }
     }
     return resultIds.map((id) => toCardDto(select.get(id) as CardRow));
   });

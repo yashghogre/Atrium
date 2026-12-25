@@ -329,7 +329,7 @@ test("copies the tracker template into Frame status columns and keeps derived co
   expect(movedFrame.status).toBe(200);
   expect(movedFrame.body.card).toMatchObject({ parent_id: doneFrame.id, status: "todo", rev: 2 });
 
-  for (const parentId of [firstCard.id, contentCards[1]?.id, "missing-frame"]) {
+  for (const parentId of [firstCard.id, contentCards[1]?.id]) {
     const invalid = await patchCard(open, firstCard.id, {
       patch: { parent_id: parentId },
       expected_rev: 2,
@@ -337,6 +337,12 @@ test("copies the tracker template into Frame status columns and keeps derived co
     expect(invalid.status).toBe(400);
     expect(invalid.body.error?.code).toBe("invalid");
   }
+  const missingParent = await patchCard(open, firstCard.id, {
+    patch: { parent_id: "missing-frame" },
+    expected_rev: 2,
+  });
+  expect(missingParent.status).toBe(404);
+  expect(missingParent.body.error?.code).toBe("not_found");
   const nestedFrame = await patchCard(open, todoFrame.id, {
     patch: { parent_id: doneFrame.id },
   });

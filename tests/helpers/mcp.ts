@@ -109,3 +109,38 @@ export function callUpdateBoard(
 ): Promise<ToolCallOutcome<WriteBoardResult>> {
   return callTool<WriteBoardResult>(session, "update_board", args);
 }
+
+export interface EdgeView {
+  id: string;
+  board_id: string;
+  from_id: string;
+  to_id: string;
+  label: string | null;
+  style: { line: string; arrow: string };
+  meta: Record<string, unknown>;
+  rev: number;
+}
+
+export interface CreateEdgesResult {
+  ok: boolean;
+  ids: string[];
+  edges: EdgeView[];
+}
+
+export function callCreateEdges(
+  session: McpSession,
+  args: {
+    board_id: string;
+    edges: Array<Record<string, unknown>>;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<CreateEdgesResult>> {
+  return callTool<CreateEdgesResult>(session, "create_edges", args);
+}
+
+export function callDeleteEdges(
+  session: McpSession,
+  args: { ids: string[]; garden_id?: string },
+): Promise<ToolCallOutcome<{ ok: boolean; ids: string[] }>> {
+  return callTool<{ ok: boolean; ids: string[] }>(session, "delete_edges", args);
+}

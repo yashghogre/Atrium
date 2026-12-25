@@ -17,6 +17,7 @@ import {
 import type { Server, ServerWebSocket } from "bun";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
+import { handleEdgeRoute } from "./httpEdges";
 
 export interface WsData {
   client: string;
@@ -204,6 +205,7 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
             garden,
             board: detail.board,
             cards: detail.cards,
+            edges: detail.edges,
             camera: detail.camera,
           });
         }
@@ -238,6 +240,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (cardResponse) return cardResponse;
   const assetResponse = await handleAssetRoute(ctx, request, url);
   if (assetResponse) return assetResponse;
+  const edgeResponse = await handleEdgeRoute(ctx, request, url);
+  if (edgeResponse) return edgeResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

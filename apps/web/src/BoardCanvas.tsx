@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { Camera, CardKind } from "./api";
+import type { Board, Camera, CardKind } from "./api";
+import { BoardEdges } from "./BoardEdges";
 import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
 import { FrameCard } from "./FrameCard";
+import { PortalCard } from "./PortalCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
 import { TextCard } from "./TextCard";
@@ -28,12 +30,17 @@ function roundCamera(camera: Camera): Camera {
 export function BoardCanvas() {
   const activeBoard = useAtrium((state) => state.activeBoard);
   const cards = useAtrium((state) => state.cards);
+  const edges = useAtrium((state) => state.edges);
+  const boards = useAtrium((state) => state.boards);
   const camera = useAtrium((state) => state.camera);
   const cardError = useAtrium((state) => state.cardError);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [portalPickerOpen, setPortalPickerOpen] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
+  const portalPickerRef = useRef(false);
+  portalPickerRef.current = portalPickerOpen;
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ingestRef = useRef<
@@ -170,11 +177,14 @@ export function BoardCanvas() {
       if (typing) return;
       if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
+        setPortalPickerOpen(false);
         setMenuOpen(true);
         return;
       }
       if (event.key === "Escape") {
-        if (menuOpenRef.current) {
+        if (portalPickerRef.current) {
+          setPortalPickerOpen(false);
+        } else if (menuOpenRef.current) {
           setMenuOpen(false);
         } else {
           useAtrium.getState().selectCard(null);
@@ -204,6 +214,7 @@ export function BoardCanvas() {
       return;
     }
     if (menuOpenRef.current) setMenuOpen(false);
+    if (portalPickerRef.current) setPortalPickerOpen(false);
     if (event.button === 0) useAtrium.getState().selectCard(null);
     const start = { x: event.clientX, y: event.clientY, camera: cameraRef.current };
     let moved = false;
@@ -270,6 +281,7 @@ export function BoardCanvas() {
     const meta = kindMeta(kind);
     const position = placeCard(meta.defaultW, meta.defaultH);
     setMenuOpen(false);
+    setPortalPickerOpen(false);
     void useAtrium.getState().createCard({
       kind,
       body: { text: meta.defaultText },
@@ -278,6 +290,26 @@ export function BoardCanvas() {
       w: meta.defaultW,
       h: meta.defaultH,
     });
+  }
+
+  function createPortalAtViewport(target: Board): void {
+    const meta = kindMeta("portal");
+    const position = placeCard(meta.defaultW, meta.defaultH);
+    setMenuOpen(false);
+    setPortalPickerOpen(false);
+    void useAtrium.getState().createCard({
+      kind: "portal",
+      body: { text: target.title, target_board_id: target.id },
+      x: position.x,
+      y: position.y,
+      w: meta.defaultW,
+      h: meta.defaultH,
+    });
+  }
+
+  function openPortalPicker(): void {
+    setMenuOpen(false);
+    setPortalPickerOpen(true);
   }
 
   async function ingestFiles(
@@ -318,6 +350,9 @@ export function BoardCanvas() {
   if (!activeBoard) return null;
 
   const zoomPercent = `${Math.round(camera.z * 100)}%`;
+  const frames = cards.filter((card) => card.kind === "frame");
+  const otherCards = cards.filter((card) => card.kind !== "frame");
+  const portalTargets = boards.filter((board) => board.id !== activeBoard.id);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the whole board canvas is a pan and file drop surface
@@ -339,9 +374,13 @@ export function BoardCanvas() {
         className="world"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}
       >
-        {cards.map((card) =>
-          card.kind === "frame" ? (
-            <FrameCard key={card.id} card={card} />
+        {frames.map((card) => (
+          <FrameCard key={card.id} card={card} />
+        ))}
+        <BoardEdges cards={cards} edges={edges} />
+        {otherCards.map((card) =>
+          card.kind === "portal" ? (
+            <PortalCard key={card.id} card={card} />
           ) : (
             <TextCard key={card.id} card={card} />
           ),
@@ -353,6 +392,31 @@ export function BoardCanvas() {
       {cardError ? (
         <div className="boardAlert" role="alert">
           {cardError}
+        </div>
+      ) : null}
+
+      {portalPickerOpen ? (
+        <div className="portalPicker" role="menu" aria-label="Choose portal target">
+          <div className="tplHead">Portal · pick a board</div>
+          {portalTargets.map((board) => (
+            <button
+              key={board.id}
+              type="button"
+              role="menuitem"
+              className="portalTarget"
+              aria-label={board.title}
+              onClick={() => createPortalAtViewport(board)}
+            >
+              <b>{board.title}</b>
+              <span>
+                {board.space}
+                {board.status === "archived" ? " · archived" : ""}
+              </span>
+            </button>
+          ))}
+          {portalTargets.length === 0 ? (
+            <p className="portalEmpty">Create another board first.</p>
+          ) : null}
         </div>
       ) : null}
 
@@ -381,7 +445,10 @@ export function BoardCanvas() {
           className="dockBtn"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            setPortalPickerOpen(false);
+            setMenuOpen((open) => !open);
+          }}
         >
           <span aria-hidden="true">+</span> Insert card
         </button>
@@ -396,7 +463,9 @@ export function BoardCanvas() {
               role="menuitem"
               className="insertItem"
               aria-label={meta.label}
-              onClick={() => createAtViewport(meta.kind)}
+              onClick={() =>
+                meta.kind === "portal" ? openPortalPicker() : createAtViewport(meta.kind)
+              }
             >
               <span className="insertName">{meta.label}</span>
               <span className="insertHint" aria-hidden="true">

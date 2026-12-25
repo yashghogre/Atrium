@@ -34,14 +34,14 @@ async function runTool(action: () => Promise<unknown>): Promise<ToolResult> {
   }
 }
 
-/** Register the text Card read/write tools. Validation lives in the daemon's card routes. */
+/** Register the Card read/write tools. Validation lives in the daemon's card routes. */
 export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
   server.registerTool(
     "get_node",
     {
       title: "Get card",
       description:
-        "Read one Card by id: kind, text body, position, size, rotation, style, status, tags, source link (paths and verified commit), frame and revision. Media Cards also include a `media` field with their Asset metadata (mime, size, dimensions, duration, filename). Uses the Garden for the current project folder unless garden_id is given.",
+        "Read one Card by id: kind, text body, position, size, rotation, style, status, tags, source link (paths and verified commit), Frame parent, Portal target, revision, outgoing edges, incoming backlinks and neighbouring Cards. Media Cards also include a `media` field with their Asset metadata (mime, size, dimensions, duration, filename). Uses the Garden for the current project folder unless garden_id is given.",
       inputSchema: {
         garden_id: z
           .string()
@@ -55,12 +55,19 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ card: CardDto }>(
-          runtime,
-          "GET",
-          `/api/cards/${encodeURIComponent(id)}`,
-        );
+        const payload = await deps.request<{
+          card: CardDto;
+          edges: unknown[];
+          backlinks: unknown[];
+          neighbours: unknown[];
+        }>(runtime, "GET", `/api/cards/${encodeURIComponent(id)}`);
         const card = payload.card;
+        const graph = {
+          ...card,
+          edges: payload.edges,
+          backlinks: payload.backlinks,
+          neighbours: payload.neighbours,
+        };
         if (isMediaCardKind(card.kind) && card.body.asset_id) {
           try {
             const meta = await deps.request<{ asset: AssetMetaDto }>(
@@ -68,12 +75,12 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
               "GET",
               `/api/assets/${card.body.asset_id}/meta`,
             );
-            return { ...card, media: meta.asset };
+            return { ...graph, media: meta.asset };
           } catch {
-            return { ...card, media: null };
+            return { ...graph, media: null };
           }
         }
-        return card;
+        return graph;
       }),
   );
 
@@ -82,7 +89,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Create cards",
       description:
-        "Create one or more Cards on a Board. Text kinds take { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }: sticky, note, question, decision, source, link, heading, code, table. Media kinds (image, gif, video, file/pdf) take { kind, asset_id?, file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? } or body { asset_id, text?, filename? }. Relative file_path resolves against the Garden folder; the file is read, stored once by SHA-256 and linked as an Asset. Status is todo, in progress, blocked, done or null; tags are non-empty strings; a source link is source_paths plus the verified_commit it was checked at (a commit needs at least one path).",
+        "Create one or more Cards on a Board. Text kinds take { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }: sticky, note, question, decision, source, link, heading, code, table. Frame and Portal kinds also take body { text }; Portals need body.target_board_id pointing at another Board; parent_id attaches a Card to a Frame on the same Board. Media kinds (image, gif, video, file/pdf) take { kind, asset_id?, file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? } or body { asset_id, text?, filename? }. Relative file_path resolves against the Garden folder; the file is read, stored once by SHA-256 and linked as an Asset. Status is todo, in progress, blocked, done or null; tags are non-empty strings; a source link is source_paths plus the verified_commit it was checked at (a commit needs at least one path).",
       inputSchema: {
         garden_id: z
           .string()
@@ -92,7 +99,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
         nodes: z
           .unknown()
           .describe(
-            "Array of Cards to create. Text: { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Media: { kind: image|gif|video|file/pdf, asset_id? or file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }.",
+            "Array of Cards to create. Text: { kind, body?: { text }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Frame/Portal: { kind, body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }. Media: { kind: image|gif|video|file/pdf, asset_id? or file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style?, status?, tags?, source_paths?, verified_commit?, parent_id? }.",
           ),
       },
       annotations: { readOnlyHint: false },
@@ -116,7 +123,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        "Update one or more Cards. Each update takes { id, patch: { body?: { text, asset_id?, filename? }, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. Media Card bodies may change text (caption), filename or asset_id. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.",
+        "Update one or more Cards. Each update takes { id, patch: { body?: { text, target_board_id?, asset_id?, filename? }, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Media Card bodies may change text (caption), filename or asset_id. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.",
       inputSchema: {
         garden_id: z
           .string()

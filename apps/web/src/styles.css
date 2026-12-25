@@ -1665,3 +1665,234 @@ button {
   font-weight: 650;
   pointer-events: none;
 }
+
+/* ---------- frames, portals and card edges ---------- */
+.frame-card {
+  position: absolute;
+  z-index: 0;
+  border: 1px dashed #2e3f36;
+  border-radius: 18px;
+  background: rgba(140, 233, 154, 0.035);
+  color: var(--text-soft);
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  transition: box-shadow 0.12s ease;
+}
+
+.frame-card:hover {
+  border-color: #3d5749;
+}
+
+.frame-card[data-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+
+.frame-card:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.frameLabel {
+  position: absolute;
+  left: 14px;
+  top: -11px;
+  background: #11161a;
+  border: 1px solid #2e3f36;
+  color: #9fcfae;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.frame-card[data-selected="true"] .frameLabel {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.frameTitleEditor {
+  position: absolute;
+  left: 14px;
+  top: -11px;
+  width: min(260px, calc(100% - 32px));
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: #11161a;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.card-portal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  background: #141f19;
+  border-color: #2c4a39;
+  color: #e9f8ee;
+  cursor: pointer;
+}
+
+.card-portal:hover {
+  border-color: #5ea77a;
+}
+
+.portalIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #1e3327;
+  border: 1px solid #2f5741;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  flex: none;
+  color: #9fe6b3;
+}
+
+.portalBody {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.portalTitle {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #e9f8ee;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portalLabel {
+  font-size: 10.5px;
+  color: #8eb69f;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portalMeta {
+  font-style: normal;
+  font-size: 9.5px;
+  color: #6b947c;
+  font-weight: 600;
+  margin-top: 2px;
+  text-transform: capitalize;
+}
+
+.portalArrow {
+  margin-left: auto;
+  color: #6b947c;
+  font-size: 14px;
+  flex: none;
+}
+
+.portalPicker {
+  position: absolute;
+  left: 16px;
+  bottom: 62px;
+  z-index: 21;
+  min-width: 240px;
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--surface-raised);
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.portalTarget {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.portalTarget:hover {
+  background: #20202a;
+}
+
+.portalTarget b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.portalPicker .portalTarget span {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.portalEmpty {
+  margin: 0;
+  padding: 8px 9px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.edgeLayer {
+  position: absolute;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.edgeLayer svg {
+  overflow: visible;
+}
+
+.edgeLine {
+  stroke: #8f8fa6;
+  stroke-width: 1.6;
+  fill: none;
+}
+
+.edgeLine.dashed {
+  stroke-dasharray: 8 5;
+}
+
+.edgeLabel {
+  fill: #d6d6e2;
+  font-size: 11px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #0e0e12;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.edgeArrow {
+  fill: #8f8fa6;
+}
+
+.frame-card .frameCardHead {
+  padding: 10px 12px;
+}
