@@ -539,6 +539,8 @@ describe("npm package staging and launcher", () => {
     const launcher = JSON.parse(readFileSync(path.join(launcherDir, "package.json"), "utf8"));
     expect(launcher.name).toBe("@atrium/cli");
     expect(launcher.version).toBe("0.1.0");
+    expect(launcher.license).toBe("MIT");
+    expect(existsSync(path.join(launcherDir, "LICENSE"))).toBe(true);
     expect(launcher.bin).toEqual({ atrium: "bin/atrium.js" });
     expect(launcher.dependencies).toBeUndefined();
     expect(launcher.optionalDependencies).toEqual({
@@ -560,6 +562,8 @@ describe("npm package staging and launcher", () => {
       const manifest = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8"));
       expect(manifest.name).toBe(`@atrium/cli-${spec.name}`);
       expect(manifest.version).toBe("0.1.0");
+      expect(manifest.license).toBe("MIT");
+      expect(existsSync(path.join(pkgDir, "LICENSE"))).toBe(true);
       expect(manifest.os).toEqual([spec.npmOs]);
       expect(manifest.cpu).toEqual([spec.npmCpu]);
       expect(manifest.files).toEqual(["bin"]);

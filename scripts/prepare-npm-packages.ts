@@ -33,6 +33,7 @@ import { run } from "./lib/run";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const LAUNCHER_SOURCE = path.join(REPO_ROOT, "packages", "cli", "launcher", "atrium.js");
+const LICENSE_FILE = path.join(REPO_ROOT, "LICENSE");
 const USAGE =
   "Usage: bun run scripts/prepare-npm-packages.ts --version <X.Y.Z|vX.Y.Z> [--release-dir dist/release] [--out-dir dist/npm] [--repository <owner/repo>]";
 
@@ -96,6 +97,9 @@ function main(): void {
   if (!existsSync(LAUNCHER_SOURCE)) {
     throw new Error(`Launcher source not found: ${LAUNCHER_SOURCE}`);
   }
+  if (!existsSync(LICENSE_FILE)) {
+    throw new Error(`License file not found: ${LICENSE_FILE}`);
+  }
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -127,10 +131,12 @@ function main(): void {
       cpSync(binary, path.join(binDir, platform.binary));
       chmodSync(path.join(binDir, platform.binary), 0o755);
       cpSync(web, path.join(binDir, "web"), { recursive: true });
+      cpSync(LICENSE_FILE, path.join(pkgDir, "LICENSE"));
 
       const manifest = {
         name: platformPackageName(platform.name),
         version: args.version,
+        license: "MIT",
         description: `Atrium CLI binary and web assets for ${platform.name}. Installed as an optional dependency of ${LAUNCHER_PACKAGE}.`,
         repository: repositoryField(args.repository),
         os: [platform.npmOs],
@@ -152,6 +158,7 @@ function main(): void {
     mkdirSync(path.join(launcherDir, "bin"), { recursive: true });
     cpSync(LAUNCHER_SOURCE, path.join(launcherDir, "bin", "atrium.js"));
     chmodSync(path.join(launcherDir, "bin", "atrium.js"), 0o755);
+    cpSync(LICENSE_FILE, path.join(launcherDir, "LICENSE"));
     const optionalDependencies: Record<string, string> = {};
     for (const platform of PLATFORMS) {
       optionalDependencies[platformPackageName(platform.name)] = args.version;
@@ -159,6 +166,7 @@ function main(): void {
     const launcherManifest = {
       name: LAUNCHER_PACKAGE,
       version: args.version,
+      license: "MIT",
       description:
         "Atrium CLI, daemon, MCP stdio entry and web assets for you and your coding agents.",
       repository: repositoryField(args.repository),
