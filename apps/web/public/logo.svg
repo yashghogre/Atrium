@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Atrium</title>
+  <defs>
+    <radialGradient id="glow5d" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#1d2a22"/>
+      <stop offset="100%" stop-color="#11141a"/>
+    </radialGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#glow5d)" stroke="#2c4c39" stroke-width="2"/>
+  <path d="M128 42 L62 204 L94 204 L128 116 L162 204 L194 204 Z" fill="#8ce99a" stroke="#8ce99a" stroke-width="12" stroke-linejoin="round"/>
+  <!-- taller arch: a doorway cut up into the A -->
+  <path d="M99 204 L99 166 C99 145 112 131 128 131 C144 131 157 145 157 166 L157 204 Z" fill="#11141a"/>
+  <!-- single tilted leaf, slightly larger, tucked to the right -->
+  <path d="M119 192 C119 171 134 156 153 156 C151 177 137 193 121 194 C120 193 119 193 119 192 Z" fill="#8ce99a"/>
+  <path d="M121 192 C130 181 140 171 150 163" fill="none" stroke="#163222" stroke-width="4.5" stroke-linecap="round"/>
+</svg>

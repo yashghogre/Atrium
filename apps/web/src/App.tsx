@@ -118,7 +118,7 @@ function Sidebar({ hidden }: { hidden: boolean }) {
           onClick={() => setMenuOpen((open) => !open)}
         >
           <span className="logo" aria-hidden="true">
-            🌱
+            <img src="/logo.svg" alt="" />
           </span>
           <span className="gardenMeta">
             <b>{currentGarden?.name ?? "Atrium"}</b>

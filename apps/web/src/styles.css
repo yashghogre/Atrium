@@ -101,7 +101,18 @@ button {
 }
 
 .gardenSwitch .logo {
-  font-size: 18px;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: block;
+  overflow: hidden;
+  border-radius: 9px;
+}
+
+.gardenSwitch img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .gardenMeta {

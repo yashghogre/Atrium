@@ -1,9 +1,24 @@
-# Atrium
+<p align="center">
+  <a href="https://github.com/yashghogre/atrium/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yashghogre/atrium/ci.yml?branch=main&label=CI&style=flat-square"></a>
+  <a href="https://github.com/yashghogre/atrium/releases"><img alt="Release" src="https://img.shields.io/github/v/release/yashghogre/atrium?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/@atrium/cli"><img alt="npm" src="https://img.shields.io/npm/v/@atrium/cli?style=flat-square"></a>
+  <img alt="MCP: 35 tools" src="https://img.shields.io/badge/MCP-35%20tools-2b7a52?style=flat-square">
+  <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-6b7280?style=flat-square">
+  <!-- Replace this placeholder once a LICENSE file is added. -->
+  <img alt="License: TBD" src="https://img.shields.io/badge/license-TBD-lightgrey?style=flat-square">
+</p>
 
-Atrium is a local-first visual workspace where one person and their coding
-agents plan, understand, and track project work together on shared Boards. Each
-project has one Garden stored in `.atrium/atrium.sqlite`; the `atrium` CLI creates
-and opens Gardens and provides the stdio MCP entry for coding agents.
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Atrium — local-first workspace for you and your coding agents: a Testing & Verification board with cards, a chart and a floating architecture diagram" width="100%">
+</p>
+
+<p align="center">
+  <strong>A local-first visual workspace where you and your coding agents plan, understand, and track work on shared Boards.</strong>
+</p>
+
+Each project has one Garden stored in `.atrium/atrium.sqlite`; the `atrium` CLI
+creates and opens Gardens and provides the stdio MCP entry for coding agents.
+The banner and logo sources live in [docs/assets/](docs/assets/).
 
 ## Install
 
