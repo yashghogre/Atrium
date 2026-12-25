@@ -361,6 +361,11 @@ export interface SettingsState {
   };
 }
 
+export interface GardenSettingsState {
+  read_only: boolean;
+  updated_at: string | null;
+}
+
 export interface GifPackItem {
   id: string;
   name: string;

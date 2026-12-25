@@ -196,16 +196,84 @@ export function callCreateEdges(
 
 export interface DeleteEdgesResult {
   ok: boolean;
-  ids: string[];
+  ids?: string[];
   rev?: number;
   change_rev?: number;
+  summary?: string;
+  dry_run?: boolean;
+  confirmation_token?: string;
+  expires_at?: string;
 }
 
 export function callDeleteEdges(
   session: McpSession,
-  args: { edges: Array<{ id: string; expected_rev: number }>; garden_id?: string },
+  args: {
+    edges: Array<{ id: string; expected_rev: number }>;
+    dry_run?: boolean;
+    confirmation_token?: string;
+    garden_id?: string;
+  },
 ): Promise<ToolCallOutcome<DeleteEdgesResult>> {
   return callTool<DeleteEdgesResult>(session, "delete_edges", args);
+}
+
+export interface DeleteNodesResult {
+  ok: boolean;
+  ids?: string[];
+  rev?: number;
+  change_rev?: number;
+  summary?: string;
+  dry_run?: boolean;
+  confirmation_token?: string;
+  expires_at?: string;
+  counts?: { cards: number; edges: number; frame_members_detached: number };
+}
+
+export function callDeleteNodes(
+  session: McpSession,
+  args: {
+    nodes: Array<{ id: string; expected_rev: number }>;
+    dry_run?: boolean;
+    confirmation_token?: string;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<DeleteNodesResult>> {
+  return callTool<DeleteNodesResult>(session, "delete_nodes", args);
+}
+
+export interface PatchBoardResult {
+  ok: boolean;
+  ids: string[];
+  rev: number;
+  change_rev: number;
+  summary: string;
+}
+
+export function callPatchBoard(
+  session: McpSession,
+  args: {
+    board_id: string;
+    ops: Array<Record<string, unknown>>;
+    expected_rev?: number;
+    garden_id?: string;
+  },
+): Promise<ToolCallOutcome<PatchBoardResult>> {
+  return callTool<PatchBoardResult>(session, "patch_board", args);
+}
+
+export interface CreateGardenResult {
+  ok: boolean;
+  created: boolean;
+  garden: { id: string; name: string; path: string };
+  boards: BoardView[];
+  summary: string;
+}
+
+export function callCreateGarden(
+  session: McpSession,
+  args: { path: string; name?: string },
+): Promise<ToolCallOutcome<CreateGardenResult>> {
+  return callTool<CreateGardenResult>(session, "create_garden", args);
 }
 
 export function callSearch(

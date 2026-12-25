@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from "bun";
+import { ConfirmationStore } from "./confirmations";
 import { broadcastPresence } from "./events";
 import { createHandler, type DaemonContext, resolveWebDist, type WsData } from "./http";
 import { PresenceRegistry } from "./presence";
@@ -72,6 +73,7 @@ export async function runDaemon(): Promise<void> {
       lastActivity: startedAt,
       webDist: resolveWebDist(),
       stores: new Map(),
+      confirmations: new ConfirmationStore(),
       wsClients: new Set<ServerWebSocket<WsData>>(),
       presence: new PresenceRegistry(),
       contexts: new Map(),

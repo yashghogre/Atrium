@@ -86,7 +86,7 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
     {
       title: "Delete edges",
       description:
-        "Delete one or more edges by id at their expected revisions. Each entry takes { id, expected_rev } where expected_rev is required and must match the edge's loaded revision. All ids must exist at the expected revision; missing or stale edges return a structured error and nothing is deleted.",
+        "Delete one or more edges by id at their expected revisions. Call with dry_run: true first: it validates targets and revisions, changes nothing, and returns a summary plus a single-use confirmation_token. Call again with the same edges and that confirmation_token to delete; revisions are checked again (stale_rev if anything changed since the dry run). Tokens are bound to the Garden, actor, operation and target ids/revisions and expire quickly; missing, invalid, expired or reused tokens fail with a structured error and nothing changes. Each entry takes { id, expected_rev } where expected_rev is required and must match the edge's loaded revision.",
       inputSchema: {
         garden_id: z
           .string()
@@ -95,6 +95,16 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
         edges: z
           .unknown()
           .describe("Array of edges to delete: { id, expected_rev } with expected_rev required."),
+        dry_run: z
+          .boolean()
+          .optional()
+          .describe(
+            "true validates and returns a summary plus confirmation_token without deleting.",
+          ),
+        confirmation_token: z
+          .string()
+          .optional()
+          .describe("Token from a dry_run call with the same edges; required for the real delete."),
       },
       annotations: {
         readOnlyHint: false,
@@ -103,21 +113,31 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
         openWorldHint: false,
       },
     },
-    async ({ garden_id, edges }) =>
+    async ({ garden_id, edges, dry_run, confirmation_token }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ ok: boolean; ids: string[]; change_rev: number }>(
-          runtime,
-          "DELETE",
-          "/api/edges",
-          { edges },
-        );
+        const payload = await deps.request<{
+          ok: boolean;
+          dry_run?: boolean;
+          ids?: string[];
+          rev?: number;
+          change_rev?: number;
+          summary?: string;
+          [key: string]: unknown;
+        }>(runtime, "POST", `/api/gardens/${encodeURIComponent(garden.id)}/deletions`, {
+          operation: "delete_edges",
+          edges,
+          ...(dry_run !== undefined ? { dry_run } : {}),
+          ...(confirmation_token !== undefined ? { confirmation_token } : {}),
+        });
+        if (payload.dry_run) return payload;
         return {
           ok: true,
-          ids: payload.ids,
+          ids: payload.ids ?? [],
           rev: payload.change_rev,
           change_rev: payload.change_rev,
+          summary: payload.summary ?? "",
         };
       }),
   );

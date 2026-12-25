@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { assertGardenWritable } from "./gardenSettings";
 import { SPACES, type Space } from "./types";
 
 export type ActorKind = "person" | "agent" | "system";
@@ -839,6 +840,7 @@ function applyInverse(
 }
 
 export function revertChange(db: Database, rawRev: unknown, actor: Actor): RevertResult {
+  assertGardenWritable(db);
   const rev = Number(rawRev);
   if (typeof rawRev !== "number" || !Number.isInteger(rev) || rev < 1) {
     throw new HistoryError("invalid", "rev must be a positive integer change revision.");
@@ -868,6 +870,7 @@ export function revertChange(db: Database, rawRev: unknown, actor: Actor): Rever
 
 /** Undo the person's most recent own change; agent and system changes are never touched. */
 export function undoPersonChange(db: Database): RevertResult {
+  assertGardenWritable(db);
   return inImmediateTransaction(db, () => {
     const row = db
       .query<ChangeRow, []>(

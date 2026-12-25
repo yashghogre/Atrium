@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { assertGardenWritable } from "./gardenSettings";
 
 /** Largest single Asset accepted into a Garden. */
 export const MAX_ASSET_BYTES = 50 * 1024 * 1024;
@@ -245,6 +246,7 @@ export interface StoreAssetResult {
  * return the existing Asset row. Unreferenced Assets are never deleted in v0.1.0.
  */
 export function storeAsset(db: Database, input: StoreAssetInput): StoreAssetResult {
+  assertGardenWritable(db);
   const bytes = input.bytes;
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
     throw new AssetError("invalid", "Asset content is empty.");

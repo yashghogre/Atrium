@@ -4,6 +4,7 @@ import { z } from "zod";
 import { boardExists, CARD_DIMENSIONS, type CardDto, CardError, getCard } from "./cards";
 import { layoutDiagramGraph, LAYOUT_ALGORITHMS } from "./diagramLayout";
 import type { EdgeArrow, EdgeLine } from "./edges";
+import { assertGardenWritable } from "./gardenSettings";
 import {
   type Actor,
   type ChangeEventData,
@@ -540,6 +541,7 @@ export function createDiagram(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): CreateDiagramResult {
+  assertGardenWritable(db);
   const input = parseOrThrow(createDiagramSchema, rawInput, "diagram");
   if (!isNativeDiagramType(input.diagram_type)) {
     throw new CardError(
@@ -623,6 +625,7 @@ export function addDiagramNodes(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): AddDiagramNodesResult {
+  assertGardenWritable(db);
   const body = parseOrThrow(addNodesBodySchema, rawInput, "diagram nodes");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -699,6 +702,7 @@ export function updateDiagramNodes(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): UpdateDiagramNodesResult {
+  assertGardenWritable(db);
   const body = parseOrThrow(updateNodesBodySchema, rawInput, "diagram node updates");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -762,6 +766,7 @@ export function connectDiagramNodes(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): ConnectDiagramNodesResult {
+  assertGardenWritable(db);
   const body = parseOrThrow(connectEdgesBodySchema, rawInput, "diagram edges");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -841,6 +846,7 @@ export function updateDiagramEdges(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): UpdateDiagramEdgesResult {
+  assertGardenWritable(db);
   const body = parseOrThrow(updateEdgesBodySchema, rawInput, "diagram edge updates");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -900,6 +906,7 @@ export function deleteDiagramElements(
   actor: Actor = PERSON_ACTOR,
 ): DeleteDiagramElementsResult {
   const body = parseOrThrow(deleteElementsBodySchema, rawInput, "diagram element delete");
+  if (!body.dry_run) assertGardenWritable(db);
   const now = new Date().toISOString();
   return inTransaction(db, () => {
     const row = loadNativeRow(db, diagramId);
@@ -986,6 +993,7 @@ export function layoutDiagram(
   rawInput: unknown,
   actor: Actor = PERSON_ACTOR,
 ): LayoutDiagramResult {
+  assertGardenWritable(db);
   const body = parseOrThrow(layoutBodySchema, rawInput ?? {}, "diagram layout");
   const now = new Date().toISOString();
   if (

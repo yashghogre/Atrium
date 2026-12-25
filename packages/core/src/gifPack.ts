@@ -3,6 +3,7 @@ import heartPath from "../assets/gif-pack/heart.gif" with { type: "file" };
 import partyPath from "../assets/gif-pack/party.gif" with { type: "file" };
 import sparklePath from "../assets/gif-pack/sparkle.gif" with { type: "file" };
 import { type AssetMetaDto, storeAsset } from "./assets";
+import { assertGardenWritable } from "./gardenSettings";
 import { GifError } from "./gifs";
 
 export interface GifPackItem {
@@ -92,6 +93,7 @@ export interface GifPackCacheResult {
 
 /** Store one local pack GIF in the Garden's content-addressed Assets, deduped by bytes. */
 export async function storeGifPackItem(db: Database, id: string): Promise<GifPackCacheResult> {
+  assertGardenWritable(db);
   const record = PACK_ITEMS.find((item) => item.id === id);
   if (!record) throw new GifError("not_found", `Local GIF pack item "${id}" was not found.`);
   const bytes = await readPackBytes(id);

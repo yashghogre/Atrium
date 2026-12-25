@@ -5,6 +5,7 @@ import { readAssetMeta } from "./assets";
 import { isMediaCardKind } from "./cards";
 import { BUILTIN_TEMPLATES, type TemplateSummary } from "./templates";
 import type { BoardType, Space } from "./types";
+import { assertGardenWritable } from "./gardenSettings";
 
 export const MAX_USER_TEMPLATE_NAME_LENGTH = 80;
 
@@ -180,6 +181,7 @@ export function saveBoardAsTemplate(
   boardId: string,
   rawName: unknown,
 ): TemplateSummary {
+  assertGardenWritable(db);
   const board = db
     .query<{ type: string; space: string; title: string }, [string]>(
       "SELECT type, space, title FROM boards WHERE id = ?",
