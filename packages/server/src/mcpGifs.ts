@@ -57,6 +57,8 @@ export function registerGifTools(server: McpServer, deps: CardToolDeps): void {
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/gifs/search?${params.toString()}`,
+          undefined,
+          garden.id,
         );
         return {
           content: [{ type: "text", text: JSON.stringify(payload) }],
@@ -104,6 +106,7 @@ export function registerGifTools(server: McpServer, deps: CardToolDeps): void {
           "POST",
           `/api/gardens/${encodeURIComponent(garden.id)}/gifs/cache`,
           { source },
+          garden.id,
         );
         const result = {
           ok: true,

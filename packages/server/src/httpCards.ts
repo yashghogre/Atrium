@@ -21,6 +21,7 @@ import {
   jsonError,
   readJsonObject,
   registeredStores,
+  scopedGarden,
 } from "./httpShared";
 import { prepareCardCreateInputs } from "./mediaInput";
 
@@ -33,17 +34,18 @@ export async function handleCardRoute(
   const pathname = url.pathname;
   const method = request.method;
   try {
+    const scope = scopedGarden(ctx, request);
     const boardCardsMatch = /^\/api\/boards\/([^/]+)\/cards$/.exec(pathname);
     if (boardCardsMatch) {
       const boardId = decodePart(boardCardsMatch[1] as string);
       if (method === "GET") {
-        const store = findStoreForBoard(ctx, boardId);
+        const store = findStoreForBoard(ctx, boardId, scope);
         if (!store) throw new CardError("not_found", `Board ${boardId} was not found.`);
         return json({ cards: listCards(store.database, boardId) });
       }
       if (method === "POST") {
         const body = await readJsonObject(request);
-        const match = findGardenForBoard(ctx, boardId);
+        const match = findGardenForBoard(ctx, boardId, scope);
         if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
         const prepared = prepareCardCreateInputs(
           match.store.database,
@@ -68,7 +70,7 @@ export async function handleCardRoute(
         return jsonError(405, "method_not_allowed", "Only PATCH is supported.");
       const boardId = decodePart(cameraMatch[1] as string);
       const body = await readJsonObject(request);
-      const match = findGardenForBoard(ctx, boardId);
+      const match = findGardenForBoard(ctx, boardId, scope);
       if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
       const result = updateBoardCamera(
         match.store.database,
@@ -90,12 +92,13 @@ export async function handleCardRoute(
         Array.isArray(rawUpdates) && rawUpdates[0] && typeof rawUpdates[0] === "object"
           ? (rawUpdates[0] as { id?: unknown }).id
           : undefined;
-      const match = typeof firstId === "string" ? findGardenForCard(ctx, firstId) : null;
-      const store = match?.store ?? registeredStores(ctx)[0] ?? null;
+      const match = typeof firstId === "string" ? findGardenForCard(ctx, firstId, scope) : null;
+      const store = match?.store ?? scope?.store ?? registeredStores(ctx)[0] ?? null;
       if (!store) throw new CardError("not_found", "No Garden is registered.");
       const result = updateCards(store.database, rawUpdates, actorFromRequest(request));
-      if (match) {
-        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      const gardenId = match?.garden.id ?? scope?.garden.id;
+      if (gardenId) {
+        broadcastChange(ctx, gardenId, originFromRequest(request), result.event);
       }
       return json({ cards: result.cards, change_rev: result.change.rev });
     }
@@ -104,7 +107,7 @@ export async function handleCardRoute(
     if (cardMatch) {
       const cardId = decodePart(cardMatch[1] as string);
       if (method === "GET") {
-        const store = findStoreForCard(ctx, cardId);
+        const store = findStoreForCard(ctx, cardId, scope);
         const detail = store ? getCardGraph(store.database, cardId) : null;
         if (!detail) throw new CardError("not_found", `Card ${cardId} was not found.`);
         return json({
@@ -116,7 +119,7 @@ export async function handleCardRoute(
       }
       if (method === "PATCH") {
         const body = await readJsonObject(request);
-        const match = findGardenForCard(ctx, cardId);
+        const match = findGardenForCard(ctx, cardId, scope);
         if (!match) throw new CardError("not_found", `Card ${cardId} was not found.`);
         const result = updateCards(
           match.store.database,
@@ -139,7 +142,7 @@ export async function handleCardRoute(
           throw new CardError("invalid", "expected_rev must be a positive integer.");
         }
         const expectedRev = Number(rawExpected);
-        const match = findGardenForCard(ctx, cardId);
+        const match = findGardenForCard(ctx, cardId, scope);
         if (!match) throw new CardError("not_found", `Card ${cardId} was not found.`);
         const result = deleteCard(
           match.store.database,

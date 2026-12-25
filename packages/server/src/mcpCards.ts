@@ -7,7 +7,13 @@ import { runTool } from "./mcpTool";
 export interface CardToolDeps {
   resolveGarden: (gardenId?: string) => GardenRecord;
   connectDaemon: () => Promise<DaemonRuntime>;
-  request: <T>(runtime: DaemonRuntime, method: string, path: string, body?: unknown) => Promise<T>;
+  request: <T>(
+    runtime: DaemonRuntime,
+    method: string,
+    path: string,
+    body?: unknown,
+    gardenId?: string,
+  ) => Promise<T>;
 }
 
 /** Register the Card read/write tools. Validation lives in the daemon's card routes. */
@@ -41,6 +47,8 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/cards/${encodeURIComponent(id)}`,
+          undefined,
+          garden.id,
         );
         const card = payload.card;
         const graph = {
@@ -56,6 +64,8 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
               runtime,
               "GET",
               `/api/gardens/${encodeURIComponent(garden.id)}/assets/${card.body.asset_id}/meta`,
+              undefined,
+              garden.id,
             );
             return { ...graph, media: meta.asset };
           } catch {
@@ -88,13 +98,14 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     },
     async ({ garden_id, board_id, nodes }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{ cards: CardDto[]; change_rev: number }>(
           runtime,
           "POST",
           `/api/boards/${encodeURIComponent(board_id)}/cards`,
           { cards: nodes },
+          garden.id,
         );
         return {
           ok: true,
@@ -125,13 +136,14 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     },
     async ({ garden_id, nodes }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{ cards: CardDto[]; change_rev: number }>(
           runtime,
           "PATCH",
           "/api/cards",
           { updates: nodes },
+          garden.id,
         );
         return {
           ok: true,

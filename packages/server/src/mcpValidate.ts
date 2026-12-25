@@ -28,6 +28,8 @@ export function registerValidationTools(server: McpServer, deps: CardToolDeps): 
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards/${encodeURIComponent(board_id)}/validate`,
+          undefined,
+          garden.id,
         );
         return {
           content: [{ type: "text", text: JSON.stringify(payload) }],

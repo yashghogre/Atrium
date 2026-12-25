@@ -71,6 +71,8 @@ export function registerUnderstandingTools(server: McpServer, deps: CardToolDeps
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards/${encodeURIComponent(board_id)}/outline`,
+          undefined,
+          garden.id,
         );
       }),
   );
@@ -104,6 +106,8 @@ export function registerUnderstandingTools(server: McpServer, deps: CardToolDeps
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/context${query ? `?${query}` : ""}`,
+          undefined,
+          garden.id,
         );
       }),
   );
@@ -141,6 +145,8 @@ export function registerUnderstandingTools(server: McpServer, deps: CardToolDeps
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/cards/${encodeURIComponent(id)}/subgraph${query}`,
+          undefined,
+          garden.id,
         );
       }),
   );

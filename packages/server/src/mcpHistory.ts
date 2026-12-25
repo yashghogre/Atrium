@@ -42,6 +42,8 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/changes?${params.toString()}`,
+          undefined,
+          garden.id,
         );
       }),
   );
@@ -94,6 +96,7 @@ export function registerHistoryTools(server: McpServer, deps: CardToolDeps): voi
             ...(dry_run !== undefined ? { dry_run } : {}),
             ...(confirmation_token !== undefined ? { confirmation_token } : {}),
           },
+          garden.id,
         );
       }),
   );

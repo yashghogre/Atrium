@@ -7,7 +7,13 @@ import { runTool } from "./mcpTool";
 export interface EdgeToolDeps {
   resolveGarden: (gardenId?: string) => GardenRecord;
   connectDaemon: () => Promise<DaemonRuntime>;
-  request: <T>(runtime: DaemonRuntime, method: string, path: string, body?: unknown) => Promise<T>;
+  request: <T>(
+    runtime: DaemonRuntime,
+    method: string,
+    path: string,
+    body?: unknown,
+    gardenId?: string,
+  ) => Promise<T>;
 }
 
 /** Register Card edge read/write tools. Validation lives in the daemon's edge routes. */
@@ -39,13 +45,14 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
     },
     async ({ garden_id, board_id, edges }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{ edges: EdgeDto[]; change_rev: number }>(
           runtime,
           "POST",
           `/api/boards/${encodeURIComponent(board_id)}/edges`,
           { edges },
+          garden.id,
         );
         return {
           ok: true,
@@ -101,12 +108,18 @@ export function registerEdgeTools(server: McpServer, deps: EdgeToolDeps): void {
           change_rev?: number;
           summary?: string;
           [key: string]: unknown;
-        }>(runtime, "POST", `/api/gardens/${encodeURIComponent(garden.id)}/deletions`, {
-          operation: "delete_edges",
-          edges,
-          ...(dry_run !== undefined ? { dry_run } : {}),
-          ...(confirmation_token !== undefined ? { confirmation_token } : {}),
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/gardens/${encodeURIComponent(garden.id)}/deletions`,
+          {
+            operation: "delete_edges",
+            edges,
+            ...(dry_run !== undefined ? { dry_run } : {}),
+            ...(confirmation_token !== undefined ? { confirmation_token } : {}),
+          },
+          garden.id,
+        );
         if (payload.dry_run) return payload;
         return {
           ok: true,

@@ -9,9 +9,16 @@ import {
   jsonError,
   readJsonObject,
   registeredStores,
+  scopedGarden,
+  type ScopedGarden,
 } from "./httpShared";
 
-function findStoreForEdge(ctx: DaemonContext, edgeId: string): GardenStore | null {
+function findStoreForEdge(
+  ctx: DaemonContext,
+  edgeId: string,
+  scope: ScopedGarden | null,
+): GardenStore | null {
+  if (scope) return getEdge(scope.store.database, edgeId) ? scope.store : null;
   for (const store of registeredStores(ctx)) {
     if (getEdge(store.database, edgeId)) return store;
   }
@@ -27,6 +34,7 @@ export async function handleEdgeRoute(
   const pathname = url.pathname;
   const method = request.method;
   try {
+    const scope = scopedGarden(ctx, request);
     const boardEdgesMatch = /^\/api\/boards\/([^/]+)\/edges$/.exec(pathname);
     if (boardEdgesMatch) {
       const boardId = decodePart(boardEdgesMatch[1] as string);
@@ -34,7 +42,7 @@ export async function handleEdgeRoute(
         return jsonError(405, "method_not_allowed", "Only POST is supported.");
       }
       const body = await readJsonObject(request);
-      const match = findGardenForBoard(ctx, boardId);
+      const match = findGardenForBoard(ctx, boardId, scope);
       if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
       const result = createEdges(
         match.store.database,
@@ -61,17 +69,18 @@ export async function handleEdgeRoute(
           : null;
       let match: { store: GardenStore; garden: { id: string } } | null = null;
       if (firstId) {
-        const edgeStore = findStoreForEdge(ctx, firstId);
+        const edgeStore = findStoreForEdge(ctx, firstId, scope);
         if (edgeStore) {
           const edge = getEdge(edgeStore.database, firstId);
-          if (edge) match = findGardenForBoard(ctx, edge.board_id);
+          if (edge) match = findGardenForBoard(ctx, edge.board_id, scope);
         }
       }
-      const store = match?.store ?? registeredStores(ctx)[0] ?? null;
+      const store = match?.store ?? scope?.store ?? registeredStores(ctx)[0] ?? null;
       if (!store) throw new CardError("not_found", "No Garden is registered.");
       const result = deleteEdges(store.database, rawEdges, actorFromRequest(request));
-      if (match) {
-        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      const gardenId = match?.garden.id ?? scope?.garden.id;
+      if (gardenId) {
+        broadcastChange(ctx, gardenId, originFromRequest(request), result.event);
       }
       return json({ ok: true, ids: result.ids, change_rev: result.change.rev });
     }
@@ -89,17 +98,18 @@ export async function handleEdgeRoute(
       if (!/^\d+$/.test(rawExpected)) {
         throw new CardError("invalid", "expected_rev must be a positive integer.");
       }
-      const store = findStoreForEdge(ctx, edgeId);
+      const store = findStoreForEdge(ctx, edgeId, scope);
       if (!store) throw new CardError("not_found", `Edge ${edgeId} was not found.`);
       const edge = getEdge(store.database, edgeId);
-      const match = edge ? findGardenForBoard(ctx, edge.board_id) : null;
+      const match = edge ? findGardenForBoard(ctx, edge.board_id, scope) : null;
       const result = deleteEdges(
         store.database,
         [{ id: edgeId, expected_rev: Number(rawExpected) }],
         actorFromRequest(request),
       );
-      if (match) {
-        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      const gardenId = match?.garden.id ?? scope?.garden.id;
+      if (gardenId) {
+        broadcastChange(ctx, gardenId, originFromRequest(request), result.event);
       }
       return json({ ok: true, id: edgeId, change_rev: result.change.rev });
     }

@@ -4,6 +4,7 @@ import {
   type GardenRecord,
   type GardenStore,
   getCard,
+  getGarden,
   listGardens,
   openGardenStore,
 } from "@atrium/core";
@@ -17,6 +18,21 @@ export class HttpRequestError extends Error {
     super(message);
     this.name = "HttpRequestError";
   }
+}
+
+/** Structured 404 error for an unknown or missing scoped Garden. */
+export class GardenScopeError extends Error {
+  readonly code = "not_found" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "GardenScopeError";
+  }
+}
+
+export interface ScopedGarden {
+  garden: GardenRecord;
+  store: GardenStore;
 }
 
 export function json(data: unknown, status = 200): Response {
@@ -80,7 +96,27 @@ export function registeredStores(ctx: DaemonContext): GardenStore[] {
   return stores;
 }
 
-export function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenStore | null {
+/**
+ * Optional Garden scope carried by trusted MCP requests as `x-atrium-garden-id`.
+ * Returns null when unscoped (browser UI), throws not_found when the scoped Garden
+ * or its database is missing.
+ */
+export function scopedGarden(ctx: DaemonContext, request: Request): ScopedGarden | null {
+  const id = request.headers.get("x-atrium-garden-id")?.trim();
+  if (!id) return null;
+  const garden = getGarden(id);
+  if (!garden) throw new GardenScopeError(`Garden ${id} is not registered.`);
+  const store = storeForGarden(ctx, garden);
+  if (!store) throw new GardenScopeError(`Garden database is missing at ${garden.db_path}.`);
+  return { garden, store };
+}
+
+export function findStoreForBoard(
+  ctx: DaemonContext,
+  boardId: string,
+  scope?: ScopedGarden | null,
+): GardenStore | null {
+  if (scope) return boardExists(scope.store.database, boardId) ? scope.store : null;
   for (const store of registeredStores(ctx)) {
     if (boardExists(store.database, boardId)) return store;
   }
@@ -90,7 +126,13 @@ export function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenSt
 export function findGardenForBoard(
   ctx: DaemonContext,
   boardId: string,
+  scope?: ScopedGarden | null,
 ): { store: GardenStore; garden: GardenRecord } | null {
+  if (scope) {
+    return boardExists(scope.store.database, boardId)
+      ? { store: scope.store, garden: scope.garden }
+      : null;
+  }
   for (const garden of listGardens()) {
     const store = storeForGarden(ctx, garden);
     if (store && boardExists(store.database, boardId)) return { store, garden };
@@ -98,7 +140,12 @@ export function findGardenForBoard(
   return null;
 }
 
-export function findStoreForCard(ctx: DaemonContext, cardId: string): GardenStore | null {
+export function findStoreForCard(
+  ctx: DaemonContext,
+  cardId: string,
+  scope?: ScopedGarden | null,
+): GardenStore | null {
+  if (scope) return getCard(scope.store.database, cardId) ? scope.store : null;
   for (const store of registeredStores(ctx)) {
     if (getCard(store.database, cardId)) return store;
   }
@@ -108,7 +155,13 @@ export function findStoreForCard(ctx: DaemonContext, cardId: string): GardenStor
 export function findGardenForCard(
   ctx: DaemonContext,
   cardId: string,
+  scope?: ScopedGarden | null,
 ): { store: GardenStore; garden: GardenRecord } | null {
+  if (scope) {
+    return getCard(scope.store.database, cardId)
+      ? { store: scope.store, garden: scope.garden }
+      : null;
+  }
   for (const garden of listGardens()) {
     const store = storeForGarden(ctx, garden);
     if (store && getCard(store.database, cardId)) return { store, garden };

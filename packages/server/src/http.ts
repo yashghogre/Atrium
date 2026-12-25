@@ -9,6 +9,7 @@ import {
   type GardenStore,
   getBoard,
   getGarden,
+  initGarden,
   listBoards,
   listBuiltinTemplates,
   listGardens,
@@ -33,9 +34,11 @@ import { handleSearchRoute } from "./httpSearch";
 import {
   decodePart,
   errorResponse,
+  findGardenForBoard,
   json,
   jsonError,
   readJsonObject,
+  scopedGarden,
   storeForGarden,
 } from "./httpShared";
 import { handleTemplateRoute } from "./httpTemplates";
@@ -151,8 +154,68 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
     return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: ATRIUM_VERSION });
   }
   if (pathname === "/api/gardens") {
-    if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
-    return json({ gardens: listGardens() });
+    if (method === "GET") {
+      return json({ gardens: listGardens() });
+    }
+    if (method === "POST") {
+      try {
+        const body = await readJsonObject(request);
+        const rawPath = body.path;
+        if (typeof rawPath !== "string" || rawPath.trim() === "") {
+          return jsonError(400, "invalid", "path must be a non-empty folder path.");
+        }
+        if (!path.isAbsolute(rawPath)) {
+          return jsonError(400, "invalid", "path must be an absolute folder path.");
+        }
+        if (body.name !== undefined && typeof body.name !== "string") {
+          return jsonError(400, "invalid", "name must be a string.");
+        }
+        if (existsSync(rawPath)) {
+          let isDir = false;
+          try {
+            isDir = statSync(rawPath).isDirectory();
+          } catch {
+            isDir = false;
+          }
+          if (!isDir) {
+            return jsonError(400, "invalid", `Path ${rawPath} is not a folder.`);
+          }
+        }
+        let result: ReturnType<typeof initGarden>;
+        try {
+          result = initGarden(rawPath, {
+            ...(typeof body.name === "string" ? { name: body.name } : {}),
+          });
+        } catch (error) {
+          return jsonError(
+            400,
+            "invalid",
+            `Could not create a Garden at ${rawPath}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        const store = storeForGarden(ctx, result.garden);
+        if (!store) {
+          return jsonError(
+            404,
+            "not_found",
+            `Garden database is missing at ${result.garden.db_path}.`,
+          );
+        }
+        const events: ChangeEventData[] = [];
+        const boards = listBoards(store, result.garden.id, events);
+        const origin = originFromRequest(request);
+        for (const data of events) broadcastChange(ctx, result.garden.id, origin, data);
+        return json(
+          { created: result.created, garden: result.garden, boards },
+          result.created ? 201 : 200,
+        );
+      } catch (error) {
+        const response = errorResponse(error);
+        if (response) return response;
+        throw error;
+      }
+    }
+    return jsonError(405, "method_not_allowed", "Use GET or POST.");
   }
   if (pathname === "/api/templates") {
     if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
@@ -204,25 +267,24 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   const boardMatch = /^\/api\/boards\/([^/]+)$/.exec(pathname);
   if (boardMatch) {
     const boardId = decodePart(boardMatch[1] as string);
+    const scope = scopedGarden(ctx, request);
     if (method === "GET") {
-      for (const garden of listGardens()) {
-        const store = storeForGarden(ctx, garden);
-        if (!store) continue;
-        const events: ChangeEventData[] = [];
-        const detail = getBoard(store, garden.id, boardId, { events });
-        const origin = originFromRequest(request);
-        for (const data of events) broadcastChange(ctx, garden.id, origin, data);
-        if (detail) {
-          return json({
-            garden,
-            board: detail.board,
-            cards: detail.cards,
-            edges: detail.edges,
-            camera: detail.camera,
-          });
-        }
-      }
-      return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+      const match = findGardenForBoard(ctx, boardId, scope);
+      if (!match) return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+      const touchParam = url.searchParams.get("touch");
+      const touch = touchParam !== "false" && touchParam !== "0";
+      const events: ChangeEventData[] = [];
+      const detail = getBoard(match.store, match.garden.id, boardId, { events, touch });
+      const origin = originFromRequest(request);
+      for (const data of events) broadcastChange(ctx, match.garden.id, origin, data);
+      if (!detail) return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+      return json({
+        garden: match.garden,
+        board: detail.board,
+        cards: detail.cards,
+        edges: detail.edges,
+        camera: detail.camera,
+      });
     }
     if (method === "PATCH") {
       let body: Record<string, unknown>;
@@ -235,28 +297,27 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       }
       const actor = actorFromRequest(request);
       const origin = originFromRequest(request);
-      for (const garden of listGardens()) {
-        const store = storeForGarden(ctx, garden);
-        if (!store) continue;
-        const events: ChangeEventData[] = [];
-        try {
-          const result = updateBoard(store, garden.id, boardId, body, actor, events);
-          for (const data of events) broadcastChange(ctx, garden.id, origin, data);
-          if (result.event) broadcastChange(ctx, garden.id, origin, result.event);
-          return json({
-            board: result.board,
-            summary: result.summary,
-            change_rev: result.change?.rev ?? null,
-          });
-        } catch (error) {
-          for (const data of events) broadcastChange(ctx, garden.id, origin, data);
-          if (error instanceof BoardError && error.code === "not_found") continue;
-          const response = errorResponse(error);
-          if (response) return response;
-          throw error;
+      const match = findGardenForBoard(ctx, boardId, scope);
+      if (!match) return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+      const events: ChangeEventData[] = [];
+      try {
+        const result = updateBoard(match.store, match.garden.id, boardId, body, actor, events);
+        for (const data of events) broadcastChange(ctx, match.garden.id, origin, data);
+        if (result.event) broadcastChange(ctx, match.garden.id, origin, result.event);
+        return json({
+          board: result.board,
+          summary: result.summary,
+          change_rev: result.change?.rev ?? null,
+        });
+      } catch (error) {
+        for (const data of events) broadcastChange(ctx, match.garden.id, origin, data);
+        if (error instanceof BoardError && error.code === "not_found") {
+          return jsonError(404, "not_found", `Board ${boardId} was not found.`);
         }
+        const response = errorResponse(error);
+        if (response) return response;
+        throw error;
       }
-      return jsonError(404, "not_found", `Board ${boardId} was not found.`);
     }
     return jsonError(405, "method_not_allowed", "Use GET or PATCH.");
   }

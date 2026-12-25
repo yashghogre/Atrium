@@ -21,6 +21,7 @@ import {
   json,
   jsonError,
   readJsonObject,
+  scopedGarden,
   storeForGarden,
 } from "./httpShared";
 
@@ -140,7 +141,8 @@ export async function handleControlRoute(
       if (method !== "POST") return jsonError(405, "method_not_allowed", "Use POST.");
       const boardId = decodePart(patchMatch[1] as string);
       const body = await readJsonObject(request);
-      const match = findGardenForBoard(ctx, boardId);
+      const scope = scopedGarden(ctx, request);
+      const match = findGardenForBoard(ctx, boardId, scope);
       if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
       assertGardenWritable(match.store.database);
       const ops = isPlainObject(body) ? body.ops : undefined;

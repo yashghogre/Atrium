@@ -52,6 +52,8 @@ export function registerIconTools(server: McpServer, deps: CardToolDeps): void {
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/icons?${params.toString()}`,
+          undefined,
+          garden.id,
         );
         const result = {
           ok: true,

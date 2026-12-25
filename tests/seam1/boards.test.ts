@@ -119,6 +119,63 @@ async function openAt(offsetMs: number): Promise<OpenResult> {
   return ws.open("alpha", { extraEnv: { ATRIUM_NOW_MS: String(T0 + offsetMs) } });
 }
 
+test("board routes resolve the owning Garden without tripping earlier read-only Gardens", async () => {
+  const alpha = ws.initGarden("alpha");
+  const beta = ws.initGarden("beta");
+  const open = await ws.open("alpha");
+  const betaBoard = await createBoard(open, beta.id, {
+    type: "plan",
+    space: "work",
+    title: "Beta plan",
+  });
+  expect(betaBoard.status).toBe(201);
+  const alphaBoard = await createBoard(open, alpha.id, {
+    type: "plan",
+    space: "work",
+    title: "Alpha plan",
+  });
+  expect(alphaBoard.status).toBe(201);
+  const readOnly = await ws.api<{ settings: { read_only: boolean } }>(
+    open,
+    `/api/gardens/${alpha.id}/settings`,
+    { method: "PUT", body: { read_only: true } },
+  );
+  expect(readOnly.status).toBe(200);
+
+  const betaId = betaBoard.body.board.id;
+  const betaRev = betaBoard.body.board.rev;
+  const gotBeta = await ws.api<{ board: BoardDto; garden: RegistryGarden }>(
+    open,
+    `/api/boards/${betaId}`,
+  );
+  expect(gotBeta.status).toBe(200);
+  expect(gotBeta.body.garden.id).toBe(beta.id);
+  expect(gotBeta.body.board.title).toBe("Beta plan");
+
+  const patchedBeta = await patchBoard(open, betaId, {
+    title: "Beta renamed",
+    expected_rev: betaRev,
+  });
+  expect(patchedBeta.status).toBe(200);
+  expect(patchedBeta.body.board).toMatchObject({
+    id: betaId,
+    garden_id: beta.id,
+    title: "Beta renamed",
+    rev: betaRev + 1,
+  });
+
+  const alphaId = alphaBoard.body.board.id;
+  const forbidden = await patchBoard(open, alphaId, {
+    title: "Should fail",
+    expected_rev: alphaBoard.body.board.rev,
+  });
+  expect(forbidden.status).toBe(403);
+  expect(forbidden.body.error?.code).toBe("forbidden");
+  const gotAlpha = await ws.api<{ board: BoardDto }>(open, `/api/boards/${alphaId}`);
+  expect(gotAlpha.status).toBe(200);
+  expect(gotAlpha.body.board.title).toBe("Alpha plan");
+});
+
 test("creates typed boards from built-in templates with starter cards", async () => {
   const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");

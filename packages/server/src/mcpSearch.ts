@@ -50,6 +50,8 @@ export function registerSearchTools(server: McpServer, deps: CardToolDeps): void
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/search?${params.toString()}`,
+          undefined,
+          garden.id,
         );
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],

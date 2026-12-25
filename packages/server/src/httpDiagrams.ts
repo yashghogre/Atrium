@@ -28,13 +28,21 @@ import {
   json,
   jsonError,
   readJsonObject,
+  scopedGarden,
+  type ScopedGarden,
   storeForGarden,
 } from "./httpShared";
 
 function findGardenForDiagram(
   ctx: DaemonContext,
   diagramRef: string,
+  scope: ScopedGarden | null,
 ): { store: GardenStore; garden: GardenRecord } | null {
+  if (scope) {
+    return diagramExists(scope.store.database, diagramRef)
+      ? { store: scope.store, garden: scope.garden }
+      : null;
+  }
   for (const garden of listGardens()) {
     const store = storeForGarden(ctx, garden);
     if (store && diagramExists(store.database, diagramRef)) return { store, garden };
@@ -113,8 +121,9 @@ function iconNamesForDiagram(diagram: DiagramDto): string[] {
 function requireDiagramGarden(
   ctx: DaemonContext,
   diagramRef: string,
+  scope: ScopedGarden | null,
 ): { store: GardenStore; garden: GardenRecord } {
-  const match = findGardenForDiagram(ctx, diagramRef);
+  const match = findGardenForDiagram(ctx, diagramRef, scope);
   if (!match) throw new CardError("not_found", `Diagram ${diagramRef} was not found.`);
   return match;
 }
@@ -128,6 +137,7 @@ export async function handleDiagramRoute(
   const pathname = url.pathname;
   const method = request.method;
   try {
+    const scope = scopedGarden(ctx, request);
     const importMatch = /^\/api\/boards\/([^/]+)\/diagrams\/import$/.exec(pathname);
     if (importMatch) {
       if (method !== "POST") {
@@ -135,7 +145,7 @@ export async function handleDiagramRoute(
       }
       const boardId = decodePart(importMatch[1] as string);
       const body = await readJsonObject(request);
-      const match = findGardenForBoard(ctx, boardId);
+      const match = findGardenForBoard(ctx, boardId, scope);
       if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
       const result = importMermaid(match.store.database, boardId, body, actorFromRequest(request));
       broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
@@ -157,7 +167,7 @@ export async function handleDiagramRoute(
       }
       const boardId = decodePart(boardDiagramsMatch[1] as string);
       const body = await readJsonObject(request);
-      const match = findGardenForBoard(ctx, boardId);
+      const match = findGardenForBoard(ctx, boardId, scope);
       if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
       const result = createDiagram(match.store.database, boardId, body, actorFromRequest(request));
       broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
@@ -173,7 +183,7 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Only POST is supported.");
       }
       const diagramRef = decodePart(applyMatch[1] as string);
-      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
       const body = await readJsonObject(request);
       const result = applyMermaid(store.database, diagramRef, body, actorFromRequest(request));
       if (result.event && result.change) {
@@ -195,7 +205,7 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Only GET is supported.");
       }
       const diagramRef = decodePart(diagramMatch[1] as string);
-      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
       const diagram = getDiagram(store.database, diagramRef);
       if (!diagram) throw new CardError("not_found", `Diagram ${diagramRef} was not found.`);
       return json({
@@ -211,7 +221,7 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Use PATCH, POST or PUT.");
       }
       const diagramRef = decodePart(themeMatch[1] as string);
-      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
       const body = await readJsonObject(request);
       const result = setDiagramTheme(store.database, diagramRef, body, actorFromRequest(request));
       broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
@@ -228,7 +238,7 @@ export async function handleDiagramRoute(
     if (nodesMatch) {
       const diagramRef = decodePart(nodesMatch[1] as string);
       if (method === "POST") {
-        const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+        const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
         const body = await readJsonObject(request);
         const result = addDiagramNodes(store.database, diagramRef, body, actorFromRequest(request));
         broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
@@ -243,7 +253,7 @@ export async function handleDiagramRoute(
         );
       }
       if (method === "PATCH") {
-        const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+        const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
         const body = await readJsonObject(request);
         const result = updateDiagramNodes(
           store.database,
@@ -266,7 +276,7 @@ export async function handleDiagramRoute(
     if (edgesMatch) {
       const diagramRef = decodePart(edgesMatch[1] as string);
       if (method === "POST") {
-        const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+        const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
         const body = await readJsonObject(request);
         const result = connectDiagramNodes(
           store.database,
@@ -286,7 +296,7 @@ export async function handleDiagramRoute(
         );
       }
       if (method === "PATCH") {
-        const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+        const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
         const body = await readJsonObject(request);
         const result = updateDiagramEdges(
           store.database,
@@ -311,7 +321,7 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Only DELETE is supported.");
       }
       const diagramRef = decodePart(elementsMatch[1] as string);
-      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
       const actor = actorFromRequest(request);
       const actorKey = `${actor.kind}:${actor.label}`;
       assertGardenWritable(store.database);
@@ -388,7 +398,7 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Only POST is supported.");
       }
       const diagramRef = decodePart(layoutMatch[1] as string);
-      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef, scope);
       const body = await readJsonObject(request);
       const result = layoutDiagram(store.database, diagramRef, body, actorFromRequest(request));
       broadcastChange(ctx, garden.id, originFromRequest(request), result.event);

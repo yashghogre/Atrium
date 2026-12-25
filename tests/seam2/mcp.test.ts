@@ -1077,3 +1077,218 @@ test("MCP create_nodes and update_nodes support sticker and device-frame cards",
   });
   expect(fetchedSticker.result?.media?.mime).toBe("image/gif");
 });
+
+test("MCP tools enforce the resolved Garden on flat routes while explicit garden_id crosses Gardens", async () => {
+  const alpha = ws.initGarden("alpha");
+  const beta = ws.initGarden("beta");
+  const PNG_B64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==";
+  writeFileSync(path.join(beta.dir, "pic.png"), Buffer.from(PNG_B64, "base64"));
+  session = await connectMcp(ws, { cwd: alpha.dir, clientName: "Scoped Agent" });
+
+  const betaBoards = await callListBoards(session, { garden_id: beta.id });
+  const betaMap = betaBoards.result?.boards.find((board) => board.space === "map");
+  if (!betaMap) throw new Error("Expected beta Map board");
+  const createdBoard = await callCreateBoard(session, {
+    garden_id: beta.id,
+    type: "plan",
+    space: "work",
+    title: "Beta board",
+  });
+  const betaBoard = createdBoard.result?.board;
+  if (!betaBoard) throw new Error("Expected beta board");
+
+  const createdNodes = await callTool<{
+    cards: Array<{ id: string; body: { asset_id?: string; text?: string }; rev: number }>;
+  }>(session, "create_nodes", {
+    garden_id: beta.id,
+    board_id: betaBoard.id,
+    nodes: [
+      { kind: "image", file_path: "pic.png", caption: "Beta image" },
+      { kind: "sticky", body: { text: "Beta sticky" } },
+    ],
+  });
+  expect(createdNodes.isError).toBe(false);
+  const betaImage = createdNodes.result?.cards[0];
+  const betaSticky = createdNodes.result?.cards[1];
+  if (!betaImage || !betaSticky) throw new Error("Expected beta cards");
+  const betaAssetId = betaImage.body.asset_id;
+  if (!betaAssetId) throw new Error("Expected beta asset id");
+
+  const createdDiagram = await callTool<{ diagram_id: string; card_id: string }>(
+    session,
+    "create_diagram",
+    {
+      garden_id: beta.id,
+      board_id: betaBoard.id,
+      diagram_type: "flowchart",
+      title: "Beta diagram",
+    },
+  );
+  expect(createdDiagram.isError).toBe(false);
+  const betaDiagramId = createdDiagram.result?.diagram_id;
+  if (!betaDiagramId) throw new Error("Expected beta diagram");
+
+  // Session is scoped to alpha: beta ids via flat routes must fail with not_found.
+  const scopedFailures: Array<[string, string, Record<string, unknown>]> = [
+    [
+      "update_board",
+      "update_board",
+      { board_id: betaBoard.id, patch: { title: "Hijack" }, expected_rev: betaBoard.rev },
+    ],
+    [
+      "patch_board",
+      "patch_board",
+      {
+        board_id: betaBoard.id,
+        ops: [{ op: "board.update", patch: { title: "Hijack" }, expected_rev: betaBoard.rev }],
+      },
+    ],
+    [
+      "create_nodes",
+      "create_nodes",
+      { board_id: betaBoard.id, nodes: [{ kind: "sticky", body: { text: "Hijack" } }] },
+    ],
+    [
+      "create_edges",
+      "create_edges",
+      { board_id: betaBoard.id, edges: [{ from_id: betaImage.id, to_id: betaSticky.id }] },
+    ],
+    ["get_node", "get_node", { id: betaSticky.id }],
+    [
+      "update_nodes",
+      "update_nodes",
+      {
+        nodes: [{ id: betaSticky.id, patch: { body: { text: "Hijack" } }, expected_rev: 1 }],
+      },
+    ],
+    [
+      "delete_nodes",
+      "delete_nodes",
+      { nodes: [{ id: betaSticky.id, expected_rev: 1 }], dry_run: true },
+    ],
+    ["get_board_outline", "get_board_outline", { board_id: betaBoard.id }],
+    ["get_diagram", "get_diagram", { diagram_id: betaDiagramId }],
+    [
+      "add_diagram_nodes",
+      "add_diagram_nodes",
+      { diagram_id: betaDiagramId, nodes: [{ id: "nx", label: "Hijack" }] },
+    ],
+    [
+      "update_diagram_nodes",
+      "update_diagram_nodes",
+      { diagram_id: betaDiagramId, nodes: [{ id: "n1", patch: { label: "Hijack" } }] },
+    ],
+    [
+      "connect_diagram_nodes",
+      "connect_diagram_nodes",
+      { diagram_id: betaDiagramId, edges: [{ from: "n1", to: "n2" }] },
+    ],
+    [
+      "delete_diagram_elements",
+      "delete_diagram_elements",
+      { diagram_id: betaDiagramId, ids: ["n1"], dry_run: true },
+    ],
+    ["set_diagram_theme", "set_diagram_theme", { diagram_id: betaDiagramId, preset: "bold" }],
+    ["render_board", "render_png", { target: { type: "board", id: betaBoard.id } }],
+    ["render_card", "render_png", { target: { type: "card", id: betaSticky.id } }],
+    ["render_diagram", "render_png", { target: { type: "diagram", id: betaDiagramId } }],
+    ["get_media", "get_media", { asset_id: betaAssetId }],
+  ];
+  for (const [label, tool, args] of scopedFailures) {
+    const result = await callTool(session, tool, args);
+    expect(result.isError, label).toBe(true);
+    expect(result.error?.code, label).toBe("not_found");
+  }
+
+  // Beta data was not changed by any scoped failure.
+  const betaAfter = await callListBoards(session, { garden_id: beta.id });
+  expect(betaAfter.result?.boards.find((board) => board.id === betaBoard.id)?.title).toBe(
+    "Beta board",
+  );
+  const betaStickyAfter = await callTool<{ body: { text?: string }; rev: number }>(
+    session,
+    "get_node",
+    { garden_id: beta.id, id: betaSticky.id },
+  );
+  expect(betaStickyAfter.result).toMatchObject({ body: { text: "Beta sticky" }, rev: 1 });
+  const betaDiagramAfter = await callTool<{ rev: number }>(session, "get_diagram", {
+    garden_id: beta.id,
+    diagram_id: betaDiagramId,
+  });
+  expect(betaDiagramAfter.result?.rev).toBe(1);
+
+  // Explicit garden_id still authorizes reads and writes in that Garden.
+  const updated = await callTool<{ cards: Array<{ body: { text?: string }; rev: number }> }>(
+    session,
+    "update_nodes",
+    {
+      garden_id: beta.id,
+      nodes: [
+        { id: betaSticky.id, patch: { body: { text: "Explicit beta edit" } }, expected_rev: 1 },
+      ],
+    },
+  );
+  expect(updated.isError).toBe(false);
+  expect(updated.result?.cards[0]).toMatchObject({
+    body: { text: "Explicit beta edit" },
+    rev: 2,
+  });
+  const readBack = await callTool(session, "get_diagram", {
+    garden_id: beta.id,
+    diagram_id: betaDiagramId,
+  });
+  expect(readBack.isError).toBe(false);
+  const rendered = await callTool(session, "render_png", {
+    garden_id: beta.id,
+    target: { type: "board", id: betaBoard.id },
+  });
+  expect(rendered.isError).toBe(false);
+  const media = await callTool(session, "get_media", {
+    garden_id: beta.id,
+    asset_id: betaAssetId,
+  });
+  expect(media.isError).toBe(false);
+});
+
+test("render_png reads Temporary Boards without touching them or logging changes", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const created = await ws.api<{
+    board: { id: string; rev: number; temp_until: string | null; temporary: boolean };
+  }>(open, `/api/gardens/${garden.id}/boards`, {
+    method: "POST",
+    body: { type: "plan", space: "work", title: "Temp scratch", temporary: true },
+  });
+  expect(created.status).toBe(201);
+  const board = created.body.board;
+  expect(board.temporary).toBe(true);
+  expect(board.temp_until).not.toBeNull();
+
+  session = await connectMcp(ws, { cwd: garden.dir, clientName: "Render Agent" });
+  const before = await callTool<{ latest_rev: number }>(session, "changes_since", {});
+  const rendered = await callTool(session, "render_png", {
+    target: { type: "board", id: board.id },
+  });
+  expect(rendered.isError).toBe(false);
+  const after = await callTool<{ latest_rev: number }>(session, "changes_since", {});
+  expect(after.result?.latest_rev).toBe(before.result?.latest_rev);
+
+  const reread = await ws.api<{
+    board: { rev: number; temp_until: string | null; updated_at: string };
+  }>(open, `/api/boards/${board.id}?touch=false`);
+  expect(reread.status).toBe(200);
+  expect(reread.body.board).toMatchObject({
+    rev: board.rev,
+    temp_until: board.temp_until,
+  });
+
+  // A normal open still touches a Temporary Board, so the read path was truly non-touching.
+  const touched = await ws.api<{ board: { rev: number; temp_until: string | null } }>(
+    open,
+    `/api/boards/${board.id}`,
+  );
+  expect(touched.status).toBe(200);
+  expect(touched.body.board.rev).toBe(board.rev + 1);
+  expect(touched.body.board.temp_until).not.toBe(board.temp_until);
+});

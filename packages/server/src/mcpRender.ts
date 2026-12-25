@@ -55,9 +55,12 @@ function errorCode(value: unknown): ToolErrorCode {
     : "internal";
 }
 
-async function fetchJson<T>(runtime: DaemonRuntime, path: string): Promise<T> {
+async function fetchJson<T>(runtime: DaemonRuntime, gardenId: string, path: string): Promise<T> {
   const response = await fetch(`http://127.0.0.1:${runtime.port}${path}`, {
-    headers: { authorization: `Bearer ${runtime.token}` },
+    headers: {
+      authorization: `Bearer ${runtime.token}`,
+      "x-atrium-garden-id": gardenId,
+    },
     signal: AbortSignal.timeout(10_000),
   });
   const payload = (await response.json().catch(() => null)) as
@@ -73,17 +76,25 @@ async function fetchJson<T>(runtime: DaemonRuntime, path: string): Promise<T> {
   return payload;
 }
 
-async function fetchAsset(runtime: DaemonRuntime, assetId: string): Promise<RenderAsset | null> {
+async function fetchAsset(
+  runtime: DaemonRuntime,
+  gardenId: string,
+  assetId: string,
+): Promise<RenderAsset | null> {
   const metaResponse = await fetchJson<{ asset: AssetMetaDto }>(
     runtime,
-    `/api/assets/${encodeURIComponent(assetId)}/meta`,
+    gardenId,
+    `/api/gardens/${encodeURIComponent(gardenId)}/assets/${encodeURIComponent(assetId)}/meta`,
   );
   const mime = metaResponse.asset.mime;
   if (mime !== "image/gif" && !mime.startsWith("image/")) return null;
   const response = await fetch(
-    `http://127.0.0.1:${runtime.port}/api/assets/${encodeURIComponent(assetId)}`,
+    `http://127.0.0.1:${runtime.port}/api/gardens/${encodeURIComponent(gardenId)}/assets/${encodeURIComponent(assetId)}`,
     {
-      headers: { authorization: `Bearer ${runtime.token}` },
+      headers: {
+        authorization: `Bearer ${runtime.token}`,
+        "x-atrium-garden-id": gardenId,
+      },
       signal: AbortSignal.timeout(10_000),
     },
   );
@@ -101,11 +112,12 @@ async function fetchAsset(runtime: DaemonRuntime, assetId: string): Promise<Rend
 
 async function loadAssets(
   runtime: DaemonRuntime,
+  gardenId: string,
   assetIds: Iterable<string>,
 ): Promise<Map<string, RenderAsset>> {
   const assets = new Map<string, RenderAsset>();
   for (const assetId of new Set(assetIds)) {
-    const asset = await fetchAsset(runtime, assetId);
+    const asset = await fetchAsset(runtime, gardenId, assetId);
     if (asset) assets.set(assetId, asset);
   }
   return assets;
@@ -198,7 +210,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
     },
     async ({ garden_id, target, options }) => {
       try {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const parsedTarget = parseTarget(target);
         const scale = parseScale(options);
         const runtime = await deps.connectDaemon();
@@ -210,9 +222,9 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
               string,
               { name: string; label: string; body: string; viewBox: string; source: string }
             >;
-          }>(runtime, `/api/diagrams/${encodeURIComponent(parsedTarget.id)}`);
+          }>(runtime, garden.id, `/api/diagrams/${encodeURIComponent(parsedTarget.id)}`);
           const diagram = payload.diagram;
-          const assets = await loadAssets(runtime, decorationAssetIds(diagram.graph));
+          const assets = await loadAssets(runtime, garden.id, decorationAssetIds(diagram.graph));
           const rendered = await renderDiagramPng(
             diagram.graph,
             new Map([...assets].map(([id, asset]) => [id, asset.bytes])),
@@ -246,7 +258,8 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
             } | null;
           }>(
             runtime,
-            `/api/gardens/${encodeURIComponent(deps.resolveGarden(garden_id).id)}/cards/${encodeURIComponent(parsedTarget.id)}`,
+            garden.id,
+            `/api/gardens/${encodeURIComponent(garden.id)}/cards/${encodeURIComponent(parsedTarget.id)}`,
           );
           const card = payload.card;
           let diagramRef: RenderDiagramRef | null = null;
@@ -265,7 +278,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
                   string,
                   { name: string; label: string; body: string; viewBox: string; source: string }
                 >;
-              }>(runtime, `/api/diagrams/${encodeURIComponent(payload.diagram.id)}`);
+              }>(runtime, garden.id, `/api/diagrams/${encodeURIComponent(payload.diagram.id)}`);
               diagramRef = {
                 id: detail.diagram.id,
                 graph: detail.diagram.graph,
@@ -286,7 +299,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
           if (diagramRef?.graph) {
             for (const id of decorationAssetIds(diagramRef.graph)) assetIds.add(id);
           }
-          const assets = await loadAssets(runtime, assetIds);
+          const assets = await loadAssets(runtime, garden.id, assetIds);
           const rendered = await renderCardPng({ card, diagram: diagramRef, assets, scale });
           const metadata: RenderMetadata = {
             target: { type: "card", id: card.id },
@@ -308,7 +321,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
           board: { id: string };
           cards: CardDto[];
           edges?: RenderBoardEdge[];
-        }>(runtime, `/api/boards/${encodeURIComponent(parsedTarget.id)}`);
+        }>(runtime, garden.id, `/api/boards/${encodeURIComponent(parsedTarget.id)}?touch=false`);
         const diagrams = new Map<string, RenderDiagramRef>();
         for (const card of payload.cards) {
           if (card.kind !== "diagram") continue;
@@ -319,7 +332,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
                 string,
                 { name: string; label: string; body: string; viewBox: string; source: string }
               >;
-            }>(runtime, `/api/diagrams/${encodeURIComponent(card.id)}`);
+            }>(runtime, garden.id, `/api/diagrams/${encodeURIComponent(card.id)}`);
             diagrams.set(card.id, {
               id: diagramPayload.diagram.id,
               graph: diagramPayload.diagram.graph,
@@ -346,7 +359,7 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
         for (const diagram of diagrams.values()) {
           for (const id of decorationAssetIds(diagram.graph)) assetIds.add(id);
         }
-        const assets = await loadAssets(runtime, assetIds);
+        const assets = await loadAssets(runtime, garden.id, assetIds);
         const rendered = await renderBoardPng({
           cards: payload.cards,
           edges: payload.edges ?? [],

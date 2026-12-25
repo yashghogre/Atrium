@@ -7,7 +7,13 @@ import { runTool } from "./mcpTool";
 export interface DiagramToolDeps {
   resolveGarden: (gardenId?: string) => GardenRecord;
   connectDaemon: () => Promise<DaemonRuntime>;
-  request: <T>(runtime: DaemonRuntime, method: string, path: string, body?: unknown) => Promise<T>;
+  request: <T>(
+    runtime: DaemonRuntime,
+    method: string,
+    path: string,
+    body?: unknown,
+    gardenId?: string,
+  ) => Promise<T>;
 }
 
 const gardenIdSchema = z
@@ -44,18 +50,24 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, board_id, diagram_type, title, x, y }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           card: CardDto;
           change_rev: number;
-        }>(runtime, "POST", `/api/boards/${encodeURIComponent(board_id)}/diagrams`, {
-          diagram_type,
-          title,
-          x,
-          y,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/boards/${encodeURIComponent(board_id)}/diagrams`,
+          {
+            diagram_type,
+            title,
+            x,
+            y,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           id: payload.diagram.id,
@@ -94,17 +106,23 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, nodes, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           nodes: DiagramNode[];
           rev: number;
           change_rev: number;
-        }>(runtime, "POST", `/api/diagrams/${encodeURIComponent(diagram_id)}/nodes`, {
-          nodes,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/nodes`,
+          {
+            nodes,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: payload.nodes.map((node) => node.id),
@@ -141,17 +159,23 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, nodes, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           nodes: DiagramNode[];
           rev: number;
           change_rev: number;
-        }>(runtime, "PATCH", `/api/diagrams/${encodeURIComponent(diagram_id)}/nodes`, {
-          nodes,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "PATCH",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/nodes`,
+          {
+            nodes,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: payload.nodes.map((node) => node.id),
@@ -188,17 +212,23 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, edges, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           edges: DiagramEdge[];
           rev: number;
           change_rev: number;
-        }>(runtime, "POST", `/api/diagrams/${encodeURIComponent(diagram_id)}/edges`, {
-          edges,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/edges`,
+          {
+            edges,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: payload.edges.map((edge) => edge.id),
@@ -246,7 +276,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, ids, dry_run, confirmation_token, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
@@ -257,12 +287,18 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           change_rev: number | null;
           confirmation_token?: string;
           expires_at?: string;
-        }>(runtime, "DELETE", `/api/diagrams/${encodeURIComponent(diagram_id)}/elements`, {
-          ids,
-          ...(dry_run !== undefined ? { dry_run } : {}),
-          ...(confirmation_token !== undefined ? { confirmation_token } : {}),
-          ...(expected_rev !== undefined ? { expected_rev } : {}),
-        });
+        }>(
+          runtime,
+          "DELETE",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/elements`,
+          {
+            ids,
+            ...(dry_run !== undefined ? { dry_run } : {}),
+            ...(confirmation_token !== undefined ? { confirmation_token } : {}),
+            ...(expected_rev !== undefined ? { expected_rev } : {}),
+          },
+          garden.id,
+        );
         if (payload.dry_run) {
           return {
             ok: true,
@@ -315,19 +351,25 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, algorithm, direction, scope, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           positions: Array<{ id: string; x: number; y: number }>;
           rev: number;
           change_rev: number;
-        }>(runtime, "POST", `/api/diagrams/${encodeURIComponent(diagram_id)}/layout`, {
-          algorithm,
-          direction,
-          scope,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/layout`,
+          {
+            algorithm,
+            direction,
+            scope,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: payload.positions.map((position) => position.id),
@@ -357,12 +399,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{ diagram: DiagramDto }>(
           runtime,
           "GET",
           `/api/diagrams/${encodeURIComponent(diagram_id)}`,
+          undefined,
+          garden.id,
         );
         return payload.diagram;
       }),
@@ -388,7 +432,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, source, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
@@ -397,10 +441,16 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           rev: number;
           change_rev: number | null;
           summary: string;
-        }>(runtime, "POST", `/api/diagrams/${encodeURIComponent(diagram_id)}/mermaid`, {
-          source,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/mermaid`,
+          {
+            source,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: [payload.diagram.id],
@@ -432,19 +482,25 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, board_id, source, title, x, y }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
           card: CardDto;
           summary: string;
           change_rev: number;
-        }>(runtime, "POST", `/api/boards/${encodeURIComponent(board_id)}/diagrams/import`, {
-          source,
-          title,
-          x,
-          y,
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/boards/${encodeURIComponent(board_id)}/diagrams/import`,
+          {
+            source,
+            title,
+            x,
+            y,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           id: payload.diagram.id,
@@ -480,7 +536,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     },
     async ({ garden_id, diagram_id, preset, typeface, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           diagram: DiagramDto;
@@ -488,11 +544,17 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           summary: string;
           rev: number;
           change_rev: number;
-        }>(runtime, "PATCH", `/api/diagrams/${encodeURIComponent(diagram_id)}/theme`, {
-          preset,
-          typeface,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "PATCH",
+          `/api/diagrams/${encodeURIComponent(diagram_id)}/theme`,
+          {
+            preset,
+            typeface,
+            expected_rev,
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: [payload.diagram.id],

@@ -128,6 +128,7 @@ export interface AtriumMcpHandle {
     method: string,
     apiPath: string,
     body?: unknown,
+    gardenId?: string,
   ) => Promise<T>;
   notifyPresence: (apiPath: string, extra?: Record<string, unknown>) => Promise<void>;
   closeKeepalive: () => void;
@@ -163,10 +164,12 @@ export function createAtriumMcpServer(options: AtriumMcpOptions): AtriumMcpHandl
     method: string,
     apiPath: string,
     body?: unknown,
+    gardenId?: string,
   ): Promise<T> {
     return apiRequest<T>(runtime, method, apiPath, body, {
       "x-atrium-actor-kind": "agent",
       "x-atrium-actor": encodeURIComponent(agentLabel()),
+      ...(gardenId ? { "x-atrium-garden-id": gardenId } : {}),
     });
   }
 
@@ -300,6 +303,8 @@ export function createAtriumMcpServer(options: AtriumMcpOptions): AtriumMcpHandl
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
+          undefined,
+          garden.id,
         );
         const result = {
           garden: {
@@ -374,6 +379,7 @@ export function createAtriumMcpServer(options: AtriumMcpOptions): AtriumMcpHandl
           "POST",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
           { type, template, space, title, temporary, order },
+          garden.id,
         );
         const board = boardView(payload.board);
         const result = {
@@ -399,8 +405,12 @@ export function createAtriumMcpServer(options: AtriumMcpOptions): AtriumMcpHandl
     {
       title: "Update board",
       description:
-        "Update a Board: rename, move or reorder between Brain and Work, archive it to Archive, set or clear the Temporary flag, or Keep a temporary Board. expected_rev is required and must match the loaded Board revision; mismatches fail with stale_rev.",
+        "Update a Board: rename, move or reorder between Brain and Work, archive it to Archive, set or clear the Temporary flag, or Keep a temporary Board. expected_rev is required and must match the loaded Board revision; mismatches fail with stale_rev. Uses the Garden for the current project folder unless garden_id is given; a Board in another Garden is not found.",
       inputSchema: {
+        garden_id: z
+          .string()
+          .optional()
+          .describe("Garden id to write to instead of the Garden for the current project folder."),
         board_id: z.string().describe("Board id to update."),
         patch: z
           .object({
@@ -435,20 +445,27 @@ export function createAtriumMcpServer(options: AtriumMcpOptions): AtriumMcpHandl
         openWorldHint: false,
       },
     },
-    async ({ board_id, patch, expected_rev }) => {
+    async ({ garden_id, board_id, patch, expected_rev }) => {
       try {
         if (expected_rev === undefined) {
           throw new ToolError("invalid", "expected_rev is required.");
         }
+        const garden = resolveGardenForCall(garden_id);
         const runtime = await connectDaemon();
         const payload = await request<{
           board: BoardSummary;
           summary: string;
           change_rev: number | null;
-        }>(runtime, "PATCH", `/api/boards/${encodeURIComponent(board_id)}`, {
-          ...patch,
-          expected_rev,
-        });
+        }>(
+          runtime,
+          "PATCH",
+          `/api/boards/${encodeURIComponent(board_id)}`,
+          {
+            ...patch,
+            expected_rev,
+          },
+          garden.id,
+        );
         const board = boardView(payload.board);
         const result = {
           ok: true,

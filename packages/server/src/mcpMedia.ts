@@ -81,6 +81,8 @@ export function registerMediaTools(server: McpServer, deps: CardToolDeps): void 
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/assets/${asset_id}/meta`,
+          undefined,
+          garden.id,
         );
         const meta = payload.asset;
         const summary = { ...meta, media_class: mediaClass(meta) };

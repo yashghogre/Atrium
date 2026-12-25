@@ -1,12 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import {
-  findGardenDirFor,
-  type GardenRecord,
-  initGarden,
-  listBoards,
-  openGardenStore,
-} from "@atrium/core";
+import { type BoardSummary, findGardenDirFor, type GardenRecord } from "@atrium/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DaemonRuntime } from "./runtime";
@@ -16,7 +10,13 @@ import { runTool } from "./mcpTool";
 export interface ControlToolDeps {
   resolveGarden: (gardenId?: string) => GardenRecord;
   connectDaemon: () => Promise<DaemonRuntime>;
-  request: <T>(runtime: DaemonRuntime, method: string, path: string, body?: unknown) => Promise<T>;
+  request: <T>(
+    runtime: DaemonRuntime,
+    method: string,
+    path: string,
+    body?: unknown,
+    gardenId?: string,
+  ) => Promise<T>;
 }
 
 function realDir(dir: string): string {
@@ -103,7 +103,7 @@ function resolveGardenTarget(rawPath: unknown): string {
   return real;
 }
 
-function boardView(board: ReturnType<typeof listBoards>[number]) {
+function boardView(board: BoardSummary) {
   return {
     id: board.id,
     space: board.space,
@@ -148,27 +148,21 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           throw new ToolError("invalid", "name must be a string.");
         }
         const target = resolveGardenTarget(rawPath);
-        let result: ReturnType<typeof initGarden>;
-        try {
-          result = initGarden(target, { name });
-        } catch (error) {
-          if (error instanceof ToolError) throw error;
-          const message = error instanceof Error ? error.message : String(error);
-          throw new ToolError("invalid", `Could not create a Garden at ${target}: ${message}`);
-        }
-        const { garden, created } = result;
-        const store = openGardenStore(garden.db_path);
-        let boards: ReturnType<typeof listBoards>;
-        try {
-          boards = listBoards(store, garden.id);
-        } finally {
-          store.close();
-        }
+        const runtime = await deps.connectDaemon();
+        const payload = await deps.request<{
+          created: boolean;
+          garden: GardenRecord;
+          boards: BoardSummary[];
+        }>(runtime, "POST", "/api/gardens", {
+          path: target,
+          ...(name !== undefined ? { name } : {}),
+        });
+        const { garden, created } = payload;
         return {
           ok: true,
           created,
           garden: { id: garden.id, name: garden.name, path: garden.path },
-          boards: boards.map(boardView),
+          boards: payload.boards.map(boardView),
           summary: created
             ? `Created Garden "${garden.name}" at ${garden.path}.`
             : `Garden "${garden.name}" already exists at ${garden.path}.`,
@@ -207,7 +201,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     },
     async ({ garden_id, board_id, ops, expected_rev }) =>
       runTool(async () => {
-        deps.resolveGarden(garden_id);
+        const garden = deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
         const payload = await deps.request<{
           ok: boolean;
@@ -215,10 +209,16 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           rev: number;
           change_rev: number;
           summary: string;
-        }>(runtime, "POST", `/api/boards/${encodeURIComponent(board_id)}/patch`, {
-          ops,
-          ...(expected_rev !== undefined ? { expected_rev } : {}),
-        });
+        }>(
+          runtime,
+          "POST",
+          `/api/boards/${encodeURIComponent(board_id)}/patch`,
+          {
+            ops,
+            ...(expected_rev !== undefined ? { expected_rev } : {}),
+          },
+          garden.id,
+        );
         return {
           ok: true,
           ids: payload.ids,
@@ -275,6 +275,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
             ...(dry_run !== undefined ? { dry_run } : {}),
             ...(confirmation_token !== undefined ? { confirmation_token } : {}),
           },
+          garden.id,
         );
       }),
   );

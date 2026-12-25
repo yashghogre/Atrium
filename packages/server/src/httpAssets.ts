@@ -14,6 +14,7 @@ import {
   json,
   jsonError,
   registeredStores,
+  scopedGarden,
   storeForGarden,
 } from "./httpShared";
 
@@ -74,6 +75,7 @@ export async function handleAssetRoute(
   const pathname = url.pathname;
   const method = request.method;
   try {
+    const scope = scopedGarden(ctx, request);
     const uploadMatch = /^\/api\/gardens\/([^/]+)\/assets$/.exec(pathname);
     if (uploadMatch) {
       if (method !== "GET" && method !== "POST") {
@@ -138,7 +140,7 @@ export async function handleAssetRoute(
     if (metaMatch) {
       if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
       const assetId = assertAssetId(decodePart(metaMatch[1] as string));
-      for (const store of registeredStores(ctx)) {
+      for (const store of scope ? [scope.store] : registeredStores(ctx)) {
         const asset = readAssetMeta(store.database, assetId);
         if (asset) return json({ asset });
       }
@@ -149,7 +151,7 @@ export async function handleAssetRoute(
     if (bytesMatch) {
       if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
       const assetId = assertAssetId(decodePart(bytesMatch[1] as string));
-      for (const store of registeredStores(ctx)) {
+      for (const store of scope ? [scope.store] : registeredStores(ctx)) {
         const found = readAssetBytes(store.database, assetId);
         if (found) {
           const body = new Blob([found.bytes as BlobPart], { type: found.asset.mime });
