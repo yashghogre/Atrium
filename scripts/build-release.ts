@@ -69,20 +69,9 @@ function archiveStage(
     return;
   }
   if (process.platform === "win32") {
-    // Windows runners ship PowerShell on .NET; includeBaseDirectory keeps the
-    // top-level folder so archives extract to atrium-vX.Y.Z-windows-x64/.
-    const stagePath = path.join(outDir, stageName);
-    const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
-    run("powershell", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      [
-        "Add-Type -AssemblyName System.IO.Compression.FileSystem;",
-        `[System.IO.Compression.ZipFile]::CreateFromDirectory(${quote(stagePath)}, ${quote(archivePath)},`,
-        "[System.IO.Compression.CompressionLevel]::Optimal, $true)",
-      ].join(" "),
-    ]);
+    // Windows' bundled bsdtar writes standard forward-slash ZIP paths, unlike
+    // .NET Framework ZipFile.CreateFromDirectory, and keeps the top-level folder.
+    run("tar", ["-a", "-c", "-f", archivePath, "-C", outDir, stageName]);
     return;
   }
   run("zip", ["-qr", archivePath, stageName], { cwd: outDir });
