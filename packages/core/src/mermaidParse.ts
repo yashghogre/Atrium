@@ -89,7 +89,24 @@ const EDGE_OPERATORS: Array<{ token: string; style: EdgeLine; arrow: EdgeArrow }
 ];
 
 function unescapeLabel(value: string): string {
-  return value.replaceAll("#quot;", '"');
+  return value
+    .replaceAll("#quot;", '"')
+    .replaceAll("#124;", "|")
+    .replace(/&#124;/g, "|");
+}
+
+/** Find the closing | of an edge label, ignoring pipes inside a double-quoted label. */
+function closingLabelPipe(raw: string): number {
+  let inQuotes = false;
+  for (let index = 1; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (char === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (char === "|" && !inQuotes) return index;
+  }
+  return -1;
 }
 
 function unquoteLabel(raw: string): string {
@@ -566,6 +583,7 @@ function declareNode(
   id: string,
   declaration: NodeDeclaration,
   line: number,
+  parentId?: string,
 ): void {
   const existing = ctx.byId.get(id);
   if (existing) {
@@ -587,6 +605,7 @@ function declareNode(
       delete existing.icon;
       existing.iconHeight = declaration.iconHeight;
     }
+    if (parentId) existing.parentId = parentId;
     return;
   }
   const node: ParsedMermaidNode = {
@@ -601,19 +620,26 @@ function declareNode(
   } else if (declaration.kind === "shape") {
     node.shape = declaration.shape ?? "box";
   }
+  if (parentId && declaration.kind !== "group") node.parentId = parentId;
   ctx.nodes.push(node);
   ctx.byId.set(id, node);
 }
 
-function ensureImplicitNode(ctx: ParseContext, id: string, line: number): void {
-  if (ctx.byId.has(id)) return;
-  ctx.nodes.push({ id, kind: "shape", shape: "box", label: id, line });
-  ctx.byId.set(id, ctx.nodes[ctx.nodes.length - 1] as ParsedMermaidNode);
+function ensureImplicitNode(ctx: ParseContext, id: string, line: number, parentId?: string): void {
+  const existing = ctx.byId.get(id);
+  if (existing) {
+    if (parentId && existing.kind !== "group") existing.parentId = parentId;
+    return;
+  }
+  const node: ParsedMermaidNode = { id, kind: "shape", shape: "box", label: id, line };
+  if (parentId) node.parentId = parentId;
+  ctx.nodes.push(node);
+  ctx.byId.set(id, node);
 }
 
-function applyNodeRef(ctx: ParseContext, ref: NodeRef, line: number): string {
-  if (ref.declaration) declareNode(ctx, ref.id, ref.declaration, line);
-  else ensureImplicitNode(ctx, ref.id, line);
+function applyNodeRef(ctx: ParseContext, ref: NodeRef, line: number, parentId?: string): string {
+  if (ref.declaration) declareNode(ctx, ref.id, ref.declaration, line, parentId);
+  else ensureImplicitNode(ctx, ref.id, line, parentId);
   return ref.id;
 }
 
@@ -740,6 +766,7 @@ function parseFlowchartBody(source: string, classified: ClassifiedMermaid): Pars
     }
     if (/^click\s+/i.test(trimmed) || /^acc(Title|Descr)/i.test(trimmed)) continue;
 
+    const currentGroup = groupStack[groupStack.length - 1];
     const operator = findEdgeOperator(trimmed);
     if (operator) {
       let left = trimmed.slice(0, operator.index).trim();
@@ -757,7 +784,7 @@ function parseFlowchartBody(source: string, classified: ClassifiedMermaid): Pars
       let label = "";
       let right = rightRaw;
       if (rightRaw.startsWith("|")) {
-        const close = rightRaw.indexOf("|", 1);
+        const close = closingLabelPipe(rightRaw);
         if (close < 0) {
           throw new MermaidParseError("edge label is missing its closing |", lineNumber);
         }
@@ -767,8 +794,8 @@ function parseFlowchartBody(source: string, classified: ClassifiedMermaid): Pars
       if (right.length === 0) {
         throw new MermaidParseError("edge is missing its target node", lineNumber);
       }
-      const from = applyNodeRef(ctx, parseNodeRef(left, lineNumber), lineNumber);
-      const to = applyNodeRef(ctx, parseNodeRef(right, lineNumber), lineNumber);
+      const from = applyNodeRef(ctx, parseNodeRef(left, lineNumber), lineNumber, currentGroup);
+      const to = applyNodeRef(ctx, parseNodeRef(right, lineNumber), lineNumber, currentGroup);
       if (explicitId !== undefined) {
         if (ctx.explicitEdgeIds.has(explicitId)) {
           throw new MermaidParseError(`duplicate edge id "${explicitId}"`, lineNumber);
@@ -788,8 +815,8 @@ function parseFlowchartBody(source: string, classified: ClassifiedMermaid): Pars
     }
 
     const ref = parseNodeRef(trimmed, lineNumber);
-    if (ref.declaration) declareNode(ctx, ref.id, ref.declaration, lineNumber);
-    else ensureImplicitNode(ctx, ref.id, lineNumber);
+    if (ref.declaration) declareNode(ctx, ref.id, ref.declaration, lineNumber, currentGroup);
+    else ensureImplicitNode(ctx, ref.id, lineNumber, currentGroup);
   }
 
   if (groupStack.length > 0) {

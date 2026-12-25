@@ -511,6 +511,9 @@ function assertCanDeleteCreatedBoard(
   const allowedEdges = new Set(
     items.filter((entry) => entry.type === "edge").map((entry) => entry.id),
   );
+  const allowedDiagrams = new Set(
+    items.filter((entry) => entry.type === "diagram").map((entry) => entry.id),
+  );
   const extraCards = db
     .query<{ id: string }, [string]>("SELECT id FROM nodes WHERE board_id = ?")
     .all(item.id)
@@ -524,6 +527,18 @@ function assertCanDeleteCreatedBoard(
     .filter((row) => !allowedEdges.has(row.id));
   if (extraEdges.length > 0) {
     throw new HistoryError("stale_rev", `Board ${item.id} has newer edges; nothing was reverted.`);
+  }
+  const extraDiagrams = db
+    .query<{ id: string }, [string]>(
+      `SELECT d.id AS id FROM diagrams d JOIN nodes n ON n.id = d.node_id WHERE n.board_id = ?`,
+    )
+    .all(item.id)
+    .filter((row) => !allowedDiagrams.has(row.id));
+  if (extraDiagrams.length > 0) {
+    throw new HistoryError(
+      "stale_rev",
+      `Board ${item.id} has newer diagrams; nothing was reverted.`,
+    );
   }
   const portals = db
     .query<{ id: string }, [string]>(

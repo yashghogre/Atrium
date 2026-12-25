@@ -511,6 +511,46 @@ test("temporary boards count 7 days, refresh on open or edit, Keep clears the fl
   });
 });
 
+test("outline and context expire Temporary Boards instead of showing them active", async () => {
+  const garden = ws.initGarden("alpha");
+  let at = await openAt(0);
+  const created = await createBoard(at, garden.id, {
+    template: "plan",
+    space: "work",
+    title: "Expiring outline",
+    temporary: true,
+  });
+  expect(created.status).toBe(201);
+  const board = created.body.board;
+
+  at = await openAt(8 * DAY);
+  const outline = await ws.api<{
+    board: { id: string; space: string; status: string; temporary: boolean };
+    counts: { cards: number };
+  }>(at, `/api/gardens/${garden.id}/boards/${board.id}/outline`);
+  expect(outline.status).toBe(200);
+  expect(outline.body.board).toMatchObject({
+    id: board.id,
+    space: "archive",
+    status: "archived",
+    temporary: false,
+  });
+  expect(outline.body.counts.cards).toBeGreaterThan(0);
+
+  const context = await ws.api<{
+    active_board: { id: string; space: string; status: string; temporary: boolean } | null;
+    recent_changes: Array<{ op: string }>;
+  }>(at, `/api/gardens/${garden.id}/context?board_id=${board.id}`);
+  expect(context.status).toBe(200);
+  expect(context.body.active_board).toMatchObject({
+    id: board.id,
+    space: "archive",
+    status: "archived",
+    temporary: false,
+  });
+  expect(context.body.recent_changes.map((change) => change.op)).toContain("board.expire");
+});
+
 test("rejects invalid board moves, archives, temporary combinations and malformed bodies", async () => {
   const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");

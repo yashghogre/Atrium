@@ -275,19 +275,27 @@ function relativeDisplay(root: string, resolved: string, stored: string): string
   return relative.split(path.sep).join("/");
 }
 
-function isAncestor(
-  nodesById: Map<string, { parentId?: string }>,
-  ancestorId: string,
-  descendantId: string,
-): boolean {
-  const seen = new Set<string>([descendantId]);
-  let cursor = nodesById.get(descendantId)?.parentId;
-  while (cursor && !seen.has(cursor)) {
-    if (cursor === ancestorId) return true;
-    seen.add(cursor);
-    cursor = nodesById.get(cursor)?.parentId;
-  }
-  return false;
+function ancestorSets(
+  nodes: ReadonlyArray<{ id: string; parentId?: string }>,
+): Map<string, Set<string>> {
+  const parentById = new Map(nodes.map((node) => [node.id, node.parentId]));
+  const cache = new Map<string, Set<string>>();
+  const resolve = (id: string): Set<string> => {
+    const cached = cache.get(id);
+    if (cached) return cached;
+    const ancestors = new Set<string>();
+    const seen = new Set<string>([id]);
+    let cursor = parentById.get(id);
+    while (cursor && !seen.has(cursor)) {
+      ancestors.add(cursor);
+      seen.add(cursor);
+      cursor = parentById.get(cursor);
+    }
+    cache.set(id, ancestors);
+    return ancestors;
+  };
+  for (const node of nodes) resolve(node.id);
+  return cache;
 }
 
 /** Validate one Board without modifying the Garden or any files. */
@@ -300,6 +308,15 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
   }
   const findings: ValidationFinding[] = [];
   const gardenRoot = existsSync(gardenDir) ? realpathSync(gardenDir) : path.resolve(gardenDir);
+  const gitCache = new Map<string, GitResult>();
+  const git = (cwd: string, args: string[]): GitResult => {
+    const key = `${cwd}\u0000${args.join("\u0000")}`;
+    const cached = gitCache.get(key);
+    if (cached) return cached;
+    const result = runGit(cwd, args);
+    gitCache.set(key, result);
+    return result;
+  };
 
   const cards = db
     .query<CardRow, [string]>(
@@ -442,16 +459,18 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
     }
 
     const graph = parseStoredGraph(diagram.graph_json);
-    const layoutNodes = [...graph.nodes].sort((left, right) => compareText(left.id, right.id));
-    const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+    const layoutNodes = [...graph.nodes].sort(
+      (left, right) => left.x - right.x || compareText(left.id, right.id),
+    );
+    const ancestors = ancestorSets(graph.nodes);
     for (let left = 0; left < layoutNodes.length; left += 1) {
       const a = layoutNodes[left] as (typeof layoutNodes)[number];
+      const aRight = a.x + a.w;
       for (let right = left + 1; right < layoutNodes.length; right += 1) {
         const b = layoutNodes[right] as (typeof layoutNodes)[number];
-        if (isAncestor(nodesById, a.id, b.id) || isAncestor(nodesById, b.id, a.id)) {
-          continue;
-        }
-        const overlapWidth = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        if (b.x >= aRight) break;
+        if (ancestors.get(b.id)?.has(a.id) || ancestors.get(a.id)?.has(b.id)) continue;
+        const overlapWidth = Math.min(aRight, b.x + b.w) - Math.max(a.x, b.x);
         const overlapHeight = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
         if (overlapWidth <= 0 || overlapHeight <= 0) continue;
         findings.push({
@@ -471,7 +490,7 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
   let repoRoot: string | null | undefined;
   const getRepoRoot = (): string | null => {
     if (repoRoot !== undefined) return repoRoot;
-    const result = runGit(gardenRoot, ["rev-parse", "--show-toplevel"]);
+    const result = git(gardenRoot, ["rev-parse", "--show-toplevel"]);
     if (result.status !== 0 || result.stdout.trim().length === 0) {
       repoRoot = null;
       return repoRoot;
@@ -555,7 +574,7 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
       });
       continue;
     }
-    const verify = runGit(root, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`]);
+    const verify = git(root, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`]);
     const resolvedCommit = verify.stdout.trim();
     if (verify.status !== 0 || resolvedCommit.length === 0) {
       findings.push({
@@ -602,7 +621,7 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
       const existsAtCommit =
         repoRelative === ""
           ? true
-          : runGit(root, ["cat-file", "-e", `${resolvedCommit}:${repoRelative}`]).status === 0;
+          : git(root, ["cat-file", "-e", `${resolvedCommit}:${repoRelative}`]).status === 0;
       if (!existsAtCommit) {
         findings.push({
           code: "stale_verified_commit",
@@ -616,7 +635,7 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
         });
         continue;
       }
-      const diff = runGit(root, [
+      const diff = git(root, [
         "diff",
         "--quiet",
         "--no-ext-diff",
@@ -625,7 +644,7 @@ export function validateBoard(db: Database, gardenDir: string, boardId: string):
         "--",
         spec,
       ]);
-      const untracked = runGit(root, ["ls-files", "--others", "--exclude-standard", "--", spec]);
+      const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "--", spec]);
       const untrackedFiles = untracked.status === 0 && untracked.stdout.trim().length > 0;
       if (diff.status === 0 && !untrackedFiles) continue;
       if (diff.status !== 0 && diff.status !== 1) {

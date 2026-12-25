@@ -475,3 +475,37 @@ test("migration backfills existing Boards and Cards into the search index", asyn
   const tagHit = await search(open, garden.id, { q: "archived-tag" });
   expect(tagHit.body.results.map((result) => result.id)).toEqual(["legacy-card"]);
 });
+
+test("large search result sets apply the SQL limit and keep full counts", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const board = await createBoard(open, garden.id, {
+    type: "plan",
+    space: "work",
+    title: "Bulk board",
+  });
+  for (let batch = 0; batch < 2; batch += 1) {
+    const cards = Array.from({ length: 60 }, (_, index) => ({
+      kind: "sticky",
+      body: { text: `bulkword item ${batch * 60 + index}` },
+    }));
+    const created = await createCards(open, board.id, cards);
+    expect(created).toHaveLength(60);
+  }
+  const limited = await search(open, garden.id, { q: "bulkword", limit: "5" });
+  expect(limited.status).toBe(200);
+  expect(limited.body.results).toHaveLength(5);
+  expect(limited.body.counts).toEqual({ boards: 0, cards: 120, total: 120 });
+  for (const result of limited.body.results) {
+    expect(result.kind).toBe("card");
+    expect(result.snippet).toContain("bulkword");
+  }
+  const defaults = await search(open, garden.id, { q: "bulkword" });
+  expect(defaults.status).toBe(200);
+  expect(defaults.body.results).toHaveLength(20);
+  expect(defaults.body.counts).toEqual({ boards: 0, cards: 120, total: 120 });
+  const full = await search(open, garden.id, { q: "bulkword", limit: "100" });
+  expect(full.status).toBe(200);
+  expect(full.body.results).toHaveLength(100);
+  expect(full.body.counts.total).toBe(120);
+});

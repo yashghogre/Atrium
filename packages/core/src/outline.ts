@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { CardStatus } from "./cardProperties";
+import { getBoard } from "./boards";
 import { type CardDto, getCard, type CardKind } from "./cards";
 import { type CardGraph, type EdgeStyle, getCardGraph, listEdges } from "./edges";
 import type { GardenStore } from "./store";
@@ -305,7 +306,7 @@ export function getBoardOutline(
   gardenId: string,
   boardId: string,
 ): BoardOutline | null {
-  const detail = store.getBoard(gardenId, boardId);
+  const detail = getBoard(store, gardenId, boardId, { touch: false });
   if (!detail) return null;
   return buildBoardOutline(detail, store.database);
 }

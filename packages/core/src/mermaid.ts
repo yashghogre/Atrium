@@ -2,9 +2,9 @@ import { type DiagramTheme, styleColorValue, THEME_PRESET_COLORS } from "./diagr
 import type { DiagramEdge, DiagramGraph, DiagramNode, EdgeRouting, NodeShape } from "./diagrams";
 import type { EdgeArrow, EdgeLine } from "./edges";
 
-/** Escape a label for a double-quoted Mermaid string. */
+/** Escape a label for a double-quoted Mermaid string (quotes and edge-label pipes included). */
 function mermaidLabel(label: string): string {
-  return label.replace(/\r?\n/g, " ").replace(/"/g, "#quot;");
+  return label.replace(/\r?\n/g, " ").replace(/"/g, "#quot;").replace(/\|/g, "#124;");
 }
 
 /**

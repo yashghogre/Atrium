@@ -899,3 +899,103 @@ test("revert_change requires an actor-bound confirmation token that expires", as
   expect(reused.status).toBe(400);
   expect(reused.body.error?.code).toBe("invalid");
 });
+
+test("undo and revert of a template-created Board fail stale after editing its copied diagram", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const source = await ws.api<{ board: BoardDto } & ErrorBody>(
+    open,
+    `/api/gardens/${garden.id}/boards`,
+    { method: "POST", body: { type: "plan", space: "work", title: "Template source" } },
+  );
+  expect(source.status).toBe(201);
+  const sourceDiagram = await ws.api<{ diagram: { id: string } } & ErrorBody>(
+    open,
+    `/api/boards/${source.body.board.id}/diagrams`,
+    { method: "POST", body: { diagram_type: "flowchart", title: "Source diagram" } },
+  );
+  expect(sourceDiagram.status).toBe(201);
+  const saved = await ws.api<{ template: { id: string } } & ErrorBody>(
+    open,
+    `/api/boards/${source.body.board.id}/templates`,
+    { method: "POST", body: { name: "Board with diagram" } },
+  );
+  expect(saved.status).toBe(201);
+  const templateId = saved.body.template.id;
+
+  async function diagramForBoard(boardId: string): Promise<{ id: string; rev: number }> {
+    const detail = await ws.api<{
+      cards: Array<{ id: string; kind: string }>;
+    }>(open, `/api/boards/${boardId}?touch=false`);
+    const diagramCard = detail.body.cards.find((card) => card.kind === "diagram");
+    if (!diagramCard) throw new Error("Expected copied diagram card");
+    const diagram = await ws.api<{ diagram: { id: string; rev: number } }>(
+      open,
+      `/api/diagrams/${diagramCard.id}`,
+    );
+    expect(diagram.status).toBe(200);
+    return diagram.body.diagram;
+  }
+
+  async function addDiagramNode(
+    diagramId: string,
+    rev: number,
+    headers: Record<string, string> = {},
+  ): Promise<void> {
+    const added = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/nodes`, {
+      method: "POST",
+      body: { nodes: [{ id: "n1", label: "Edited diagram" }], expected_rev: rev },
+      headers,
+    });
+    expect(added.status).toBe(201);
+  }
+
+  // Person creates the Board, an agent edits the copied diagram, then person undo is stale.
+  const personCopy = await ws.api<{ board: BoardDto } & ErrorBody>(
+    open,
+    `/api/gardens/${garden.id}/boards`,
+    { method: "POST", body: { template: templateId } },
+  );
+  expect(personCopy.status).toBe(201);
+  const personDiagram = await diagramForBoard(personCopy.body.board.id);
+  await addDiagramNode(personDiagram.id, personDiagram.rev, agentHeaders());
+  const blockedUndo = await undo(open);
+  expect(blockedUndo.status).toBe(409);
+  expect(blockedUndo.body.error?.code).toBe("stale_rev");
+  const stillThere = await ws.api<{ board: BoardDto }>(
+    open,
+    `/api/boards/${personCopy.body.board.id}?touch=false`,
+  );
+  expect(stillThere.status).toBe(200);
+  const edited = await ws.api<{
+    diagram: { rev: number; graph: { nodes: Array<{ id: string; label: string }> } };
+  }>(open, `/api/diagrams/${personDiagram.id}`);
+  expect(edited.body.diagram.rev).toBe(2);
+  expect(edited.body.diagram.graph.nodes[0]).toMatchObject({
+    id: "n1",
+    label: "Edited diagram",
+  });
+
+  // Agent creates the Board, a person edits the copied diagram, then revert is stale too.
+  const agentCopy = await ws.api<{ board: BoardDto; change_rev: number } & ErrorBody>(
+    open,
+    `/api/gardens/${garden.id}/boards`,
+    { method: "POST", body: { template: templateId }, headers: agentHeaders("Template Bot") },
+  );
+  expect(agentCopy.status).toBe(201);
+  const agentDiagram = await diagramForBoard(agentCopy.body.board.id);
+  await addDiagramNode(agentDiagram.id, agentDiagram.rev);
+  const blockedRevert = await revert(open, agentCopy.body.change_rev);
+  expect(blockedRevert.status).toBe(409);
+  expect(blockedRevert.body.error?.code).toBe("stale_rev");
+  const stillPresent = await ws.api<{ board: BoardDto }>(
+    open,
+    `/api/boards/${agentCopy.body.board.id}?touch=false`,
+  );
+  expect(stillPresent.status).toBe(200);
+  const agentEdited = await ws.api<{ diagram: { rev: number } }>(
+    open,
+    `/api/diagrams/${agentDiagram.id}`,
+  );
+  expect(agentEdited.body.diagram.rev).toBe(2);
+});

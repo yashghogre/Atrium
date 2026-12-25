@@ -336,9 +336,10 @@ export function writeUserTemplateSnapshot(
   boardId: string,
   snapshot: UserTemplateSnapshot,
   stamp: string,
-): { cards: string[]; edges: string[] } {
+): { cards: string[]; edges: string[]; diagrams: string[] } {
   const cardIds: string[] = [];
   const edgeIds: string[] = [];
+  const diagramIds: string[] = [];
   const idMap = new Map<string, string>();
   for (const card of snapshot.cards) idMap.set(card.id, randomUUID());
 
@@ -398,8 +399,10 @@ export function writeUserTemplateSnapshot(
   for (const diagram of snapshot.diagrams) {
     const nodeId = idMap.get(diagram.node_id);
     if (!nodeId) continue;
+    const diagramId = randomUUID();
+    diagramIds.push(diagramId);
     insertDiagram.run(
-      randomUUID(),
+      diagramId,
       nodeId,
       diagram.diagram_type,
       diagram.source_lang,
@@ -409,5 +412,5 @@ export function writeUserTemplateSnapshot(
       diagram.theme_json,
     );
   }
-  return { cards: cardIds, edges: edgeIds };
+  return { cards: cardIds, edges: edgeIds, diagrams: diagramIds };
 }

@@ -18,6 +18,7 @@ import {
   recordChange,
   snapshotBoard,
   snapshotCard,
+  snapshotDiagram,
   snapshotEdge,
   SYSTEM_ACTOR,
 } from "./history";
@@ -459,6 +460,7 @@ export function createBoard(
     writeOrders(db, ordered);
     let createdCardIds: string[] = [];
     let createdEdgeIds: string[] = [];
+    let createdDiagramIds: string[] = [];
     if (template) {
       createdCardIds = insertStarterCards(db, boardId, template, stamp);
     } else if (userTemplate) {
@@ -466,6 +468,7 @@ export function createBoard(
         const created = writeUserTemplateSnapshot(db, boardId, userTemplate.snapshot, stamp);
         createdCardIds = created.cards;
         createdEdgeIds = created.edges;
+        createdDiagramIds = created.diagrams;
       } catch (error) {
         if (error instanceof UserTemplateError) throw new BoardError(error.code, error.message);
         throw error;
@@ -480,6 +483,10 @@ export function createBoard(
     }
     for (const id of createdEdgeIds) {
       const item = entityItem("edge", id, null, snapshotEdge(db, id));
+      if (item) items.push(item);
+    }
+    for (const id of createdDiagramIds) {
+      const item = entityItem("diagram", id, null, snapshotDiagram(db, id));
       if (item) items.push(item);
     }
     const summary = `Created ${type} board "${title}" in ${space}.`;

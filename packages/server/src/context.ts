@@ -5,6 +5,7 @@ import {
   type GardenRecord,
   type GardenStore,
   latestChangeRev,
+  listBoards,
   listCards,
   listRecentChanges,
   summarizeCard,
@@ -178,7 +179,7 @@ export function readGardenContext(
   boardIdParam: string | undefined,
   stored: StoredUiContext | undefined,
 ): GardenContext {
-  const boards = store.listBoards(garden.id);
+  const boards = listBoards(store, garden.id);
   const byId = new Map(boards.map((board) => [board.id, board]));
 
   let requestedBoard: BoardSummary | null = null;

@@ -10,7 +10,8 @@ import {
   resolveGarden,
   touchGarden,
 } from "@atrium/core";
-import { ensureDaemon, runDaemon, runMcpServer, type SpawnSpec } from "@atrium/server";
+import { ensureDaemon, runDaemon, runMcpServer } from "@atrium/server";
+import { daemonSpawnSpecFor } from "./spawnSpec";
 
 const VERSION = ATRIUM_VERSION;
 
@@ -33,11 +34,8 @@ Environment:
 `;
 
 /** How to launch a detached copy of this CLI as the daemon, from source or a compiled binary. */
-function daemonSpawnSpec(): SpawnSpec {
-  if (import.meta.path.startsWith("/$bunfs/")) {
-    return { cmd: process.execPath, args: ["daemon"] };
-  }
-  return { cmd: process.execPath, args: [import.meta.path, "daemon"] };
+function daemonSpawnSpec() {
+  return daemonSpawnSpecFor(process.execPath, import.meta.path);
 }
 
 function fail(message: string): never {

@@ -240,6 +240,16 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 7,
+    name: "lookup_indexes",
+    sql: `
+      CREATE INDEX IF NOT EXISTS edges_from_idx ON edges(from_id);
+      CREATE INDEX IF NOT EXISTS edges_to_idx ON edges(to_id);
+      CREATE INDEX IF NOT EXISTS nodes_parent_idx ON nodes(parent_id);
+      CREATE INDEX IF NOT EXISTS diagrams_node_idx ON diagrams(node_id);
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

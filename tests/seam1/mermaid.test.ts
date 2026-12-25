@@ -490,3 +490,127 @@ test("imports sequence, ER, BPMN and class Mermaid read-only, persists them and 
     });
   }
 });
+
+test("Mermaid import and apply preserve nested subgraph membership and pipe/quote/newline labels", async () => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boardId = await mapBoardId(open);
+
+  const nestedSource = [
+    "flowchart TB",
+    '  subgraph outer["Outer Group"]',
+    '    subgraph inner["Inner Group"]',
+    '      a["API"]',
+    "      a --> b",
+    "    end",
+    '    c["Cache"]',
+    "  end",
+    '  d["Outside"]',
+    '  b -->|"a|b"| d',
+    '  c -->|"checks"| d',
+  ].join("\n");
+  const imported = await importMermaid(open, boardId, {
+    source: nestedSource,
+    title: "Nested groups",
+  });
+  const diagram = imported.diagram;
+  const byId = new Map(diagram.graph.nodes.map((node) => [node.id, node]));
+  expect(byId.get("outer")).toMatchObject({ kind: "group", label: "Outer Group" });
+  expect(byId.get("outer")?.parentId).toBeUndefined();
+  expect(byId.get("inner")).toMatchObject({
+    kind: "group",
+    label: "Inner Group",
+    parentId: "outer",
+  });
+  expect(byId.get("a")?.parentId).toBe("inner");
+  expect(byId.get("b")?.parentId).toBe("inner");
+  expect(byId.get("c")?.parentId).toBe("outer");
+  expect(byId.get("d")?.parentId).toBeUndefined();
+  expect(diagram.graph.edges.find((edge) => edge.label === "a|b")).toBeDefined();
+
+  // Generated Mermaid of nested groups can be applied without losing membership.
+  const roundTrip = await ws.api<{ diagram: DiagramDto; changed: boolean } & ErrorBody>(
+    open,
+    `/api/diagrams/${diagram.id}/mermaid`,
+    {
+      method: "POST",
+      body: { source: diagram.mermaid, expected_rev: diagram.rev },
+    },
+  );
+  expect(roundTrip.status).toBe(200);
+  expect(roundTrip.body.changed).toBe(false);
+  const afterRoundTrip = await getDiagram(open, diagram.id);
+  expect(afterRoundTrip.graph.nodes.find((node) => node.id === "a")?.parentId).toBe("inner");
+  expect(afterRoundTrip.graph.nodes.find((node) => node.id === "inner")?.parentId).toBe("outer");
+  expect(afterRoundTrip.mermaid).toContain("subgraph outer");
+  expect(afterRoundTrip.mermaid).toContain('subgraph inner["Inner Group"]');
+
+  // Labels containing |, quotes and newlines escape and parse back stably.
+  const second = await ws.api<{ diagram: DiagramDto } & ErrorBody>(
+    open,
+    `/api/boards/${boardId}/diagrams`,
+    { method: "POST", body: { diagram_type: "flowchart", title: "Labels" } },
+  );
+  expect(second.status).toBe(201);
+  const labelsId = second.body.diagram.id;
+  const added = await ws.api<{ diagram: DiagramDto } & ErrorBody>(
+    open,
+    `/api/diagrams/${labelsId}/nodes`,
+    {
+      method: "POST",
+      body: {
+        nodes: [
+          { id: "n1", label: 'line1\nline2 "quoted" a|b' },
+          { id: "n2", label: "Target" },
+        ],
+        expected_rev: 1,
+      },
+    },
+  );
+  expect(added.status).toBe(201);
+  const connected = await ws.api<{ diagram: DiagramDto } & ErrorBody>(
+    open,
+    `/api/diagrams/${labelsId}/edges`,
+    {
+      method: "POST",
+      body: {
+        edges: [
+          {
+            id: "e1",
+            from: "n1",
+            to: "n2",
+            label: 'edge|label "quoted"\nnext line',
+          },
+        ],
+        expected_rev: 2,
+      },
+    },
+  );
+  expect(connected.status).toBe(201);
+  const withLabels = await getDiagram(open, labelsId);
+  expect(withLabels.mermaid).toContain("#124;");
+  expect(withLabels.mermaid).toContain("#quot;");
+  const applied = await ws.api<{ diagram: DiagramDto; changed: boolean } & ErrorBody>(
+    open,
+    `/api/diagrams/${labelsId}/mermaid`,
+    {
+      method: "POST",
+      body: { source: withLabels.mermaid, expected_rev: withLabels.rev },
+    },
+  );
+  expect(applied.status).toBe(200);
+  const labelNode = applied.body.diagram.graph.nodes.find((node) => node.id === "n1");
+  const labelEdge = applied.body.diagram.graph.edges.find((edge) => edge.id === "e1");
+  expect(labelNode?.label).toBe('line1 line2 "quoted" a|b');
+  expect(labelEdge?.label).toBe('edge|label "quoted" next line');
+  const secondApply = await ws.api<{ diagram: DiagramDto; changed: boolean } & ErrorBody>(
+    open,
+    `/api/diagrams/${labelsId}/mermaid`,
+    {
+      method: "POST",
+      body: { source: applied.body.diagram.mermaid, expected_rev: applied.body.diagram.rev },
+    },
+  );
+  expect(secondApply.status).toBe(200);
+  expect(secondApply.body.changed).toBe(false);
+});

@@ -17,6 +17,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUN_BIN, REPO_ROOT } from "../helpers/workspace";
+import { daemonSpawnSpecFor, isEmbeddedBunPath } from "../../packages/cli/src/spawnSpec";
 
 setDefaultTimeout(60_000);
 
@@ -648,5 +649,20 @@ describe("release notes", () => {
     expect(first.stdout).toContain("First release.");
     expect(first.stdout).toContain("## Features");
     expect(first.stdout).toContain("**diagram:** add diagram editor");
+  });
+});
+
+test("compiled daemon spawn detects POSIX and Windows Bun embedded paths", () => {
+  expect(isEmbeddedBunPath("/$bunfs/root/atrium")).toBe(true);
+  expect(isEmbeddedBunPath("B:\\~BUN\\root\\atrium.exe")).toBe(true);
+  expect(isEmbeddedBunPath("B:\\~BUN\\root")).toBe(true);
+  expect(isEmbeddedBunPath("/Users/dev/atrium/packages/cli/src/index.ts")).toBe(false);
+  expect(daemonSpawnSpecFor("B:\\temp\\atrium.exe", "B:\\~BUN\\root\\atrium.exe")).toEqual({
+    cmd: "B:\\temp\\atrium.exe",
+    args: ["daemon"],
+  });
+  expect(daemonSpawnSpecFor("/usr/local/bin/bun", "/repo/packages/cli/src/index.ts")).toEqual({
+    cmd: "/usr/local/bin/bun",
+    args: ["/repo/packages/cli/src/index.ts", "daemon"],
   });
 });

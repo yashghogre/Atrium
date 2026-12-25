@@ -2,24 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { listCards, parseCamera } from "./cards";
-import { listEdges } from "./edges";
 import { migrate } from "./migrations";
-import type { BoardDetail, BoardSummary, Space } from "./types";
-
-interface RawBoardRow {
-  id: string;
-  space: Space;
-  type: BoardSummary["type"];
-  title: string;
-  temp_until: string | null;
-  status: "active" | "archived";
-  sort_order: number;
-  rev: number;
-  card_count: number;
-  created_at: string;
-  updated_at: string;
-}
 
 /** Run a write inside BEGIN IMMEDIATE so concurrent writers serialize or wait. */
 export function withImmediateTransaction<T>(db: Database, fn: () => T): T {
@@ -85,45 +68,6 @@ export class GardenStore {
         if (!existing) insert.run(randomUUID(), space, type, title, now, now);
       }
     });
-  }
-
-  listBoards(gardenId: string): BoardSummary[] {
-    const rows = this.db
-      .query<RawBoardRow, []>(
-        `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order, b.rev,
-                b.created_at, b.updated_at,
-                (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
-         FROM boards b
-         ORDER BY CASE b.space
-                    WHEN 'map' THEN 0 WHEN 'brain' THEN 1 WHEN 'work' THEN 2
-                    WHEN 'inbox' THEN 3 ELSE 4 END,
-                  b.sort_order ASC, b.created_at ASC`,
-      )
-      .all();
-    return rows.map((row) => ({
-      ...row,
-      garden_id: gardenId,
-      temporary: row.temp_until !== null,
-    }));
-  }
-
-  getBoard(gardenId: string, boardId: string): BoardDetail | null {
-    const board = this.db
-      .query<RawBoardRow & { camera_json: string }, [string]>(
-        `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order, b.rev,
-                b.camera_json, b.created_at, b.updated_at,
-                (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
-         FROM boards b WHERE b.id = ?`,
-      )
-      .get(boardId);
-    if (!board) return null;
-    const { camera_json: cameraJson, ...summary } = board;
-    return {
-      board: { ...summary, garden_id: gardenId, temporary: summary.temp_until !== null },
-      cards: listCards(this.db, boardId),
-      edges: listEdges(this.db, boardId),
-      camera: parseCamera(cameraJson),
-    };
   }
 }
 

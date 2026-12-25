@@ -246,6 +246,21 @@ function searchDatabase(db: Database, gardenId: string, params: NormalizedSearch
     bindings.push(tag);
   }
 
+  const countsRow = db
+    .query<{ boards: number | null; cards: number | null; total: number }, Array<string | number>>(
+      `SELECT
+         SUM(CASE WHEN search_fts.entity_kind = 'board' THEN 1 ELSE 0 END) AS boards,
+         SUM(CASE WHEN search_fts.entity_kind = 'card' THEN 1 ELSE 0 END) AS cards,
+         COUNT(*) AS total
+       FROM search_fts
+       JOIN boards b ON b.id = search_fts.board_id
+       WHERE ${clauses.join(" AND ")}`,
+    )
+    .get(...bindings);
+  const boards = Number(countsRow?.boards ?? 0);
+  const cards = Number(countsRow?.cards ?? 0);
+  const total = Number(countsRow?.total ?? 0);
+
   const rows = db
     .query<SearchRow, Array<string | number>>(
       `SELECT
@@ -263,12 +278,11 @@ function searchDatabase(db: Database, gardenId: string, params: NormalizedSearch
        FROM search_fts
        JOIN boards b ON b.id = search_fts.board_id
        WHERE ${clauses.join(" AND ")}
-       ORDER BY score ASC, search_fts.entity_kind ASC, search_fts.entity_id ASC`,
+       ORDER BY score ASC, search_fts.entity_kind ASC, search_fts.entity_id ASC
+       LIMIT ?`,
     )
-    .all(...bindings);
+    .all(...bindings, params.limit);
 
-  let boards = 0;
-  let cards = 0;
   const results: SearchResult[] = [];
   for (const row of rows) {
     const tags = parseStoredTags(row.tags_json);
@@ -277,7 +291,6 @@ function searchDatabase(db: Database, gardenId: string, params: NormalizedSearch
     let snippet: string;
     if (row.kind === "board") {
       snippet = cleanSnippet(row.title_snippet || row.board_title);
-      boards += 1;
     } else {
       snippet = cleanSnippet(row.body_snippet);
       if (!snippet) {
@@ -285,7 +298,6 @@ function searchDatabase(db: Database, gardenId: string, params: NormalizedSearch
           cleanSnippet([status ?? "", ...tags.map((tag) => `#${tag}`)].join(" ").trim()) ||
           (cardKind ?? "");
       }
-      cards += 1;
     }
     results.push({
       kind: row.kind,
@@ -303,8 +315,8 @@ function searchDatabase(db: Database, gardenId: string, params: NormalizedSearch
   return {
     garden_id: gardenId,
     query: params.query,
-    counts: { boards, cards, total: rows.length },
-    results: results.slice(0, params.limit),
+    counts: { boards, cards, total },
+    results,
   };
 }
 
