@@ -358,6 +358,27 @@ export function storeAssetFromPath(
   return storeAsset(db, { ...input, bytes, mime, filename });
 }
 
+/** List stored Asset metadata, newest first, optionally filtered by exact mime type. */
+export function listAssets(
+  db: Database,
+  options: { mime?: string | null; limit?: number } = {},
+): AssetMetaDto[] {
+  const rawLimit = options.limit ?? 200;
+  const limit = Number.isInteger(rawLimit) ? Math.min(500, Math.max(1, rawLimit)) : 200;
+  const rows = options.mime
+    ? db
+        .query<AssetMetaRow, [string, number]>(
+          `SELECT ${META_COLUMNS} FROM assets WHERE mime = ? ORDER BY created_at DESC, id ASC LIMIT ?`,
+        )
+        .all(options.mime, limit)
+    : db
+        .query<AssetMetaRow, [number]>(
+          `SELECT ${META_COLUMNS} FROM assets ORDER BY created_at DESC, id ASC LIMIT ?`,
+        )
+        .all(limit);
+  return rows.map(toMeta);
+}
+
 export function readAssetMeta(db: Database, id: string): AssetMetaDto | null {
   const row = db
     .query<AssetMetaRow, [string]>(`SELECT ${META_COLUMNS} FROM assets WHERE id = ?`)

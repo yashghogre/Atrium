@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   apiGet,
   apiRequest,
@@ -15,6 +16,8 @@ import {
   type NodeShape,
 } from "./api";
 import { edgeGeometry } from "./diagramGeometry";
+import { GifDecorationCanvas } from "./GifDecorationCanvas";
+import { GifPicker } from "./GifPicker";
 import { useAtrium } from "./store";
 
 interface DiagramEditorProps {
@@ -58,6 +61,13 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState("");
   const [edgeLabelDraft, setEdgeLabelDraft] = useState("");
+  const [gifPickerTarget, setGifPickerTarget] = useState<{
+    kind: "node" | "edge";
+    id: string;
+  } | null>(null);
+  const gifPickerTargetRef = useRef(gifPickerTarget);
+  gifPickerTargetRef.current = gifPickerTarget;
+  const lastMutationErrorRef = useRef<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const diagramRef = useRef<DiagramDto | null>(null);
   diagramRef.current = diagram;
@@ -108,6 +118,14 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       if (!edge) setSelectedEdgeId(null);
       else setEdgeLabelDraft(edge.label);
     }
+    const picker = gifPickerTargetRef.current;
+    if (picker) {
+      const exists =
+        picker.kind === "node"
+          ? diagram.graph.nodes.some((node) => node.id === picker.id)
+          : diagram.graph.edges.some((edge) => edge.id === picker.id);
+      if (!exists) setGifPickerTarget(null);
+    }
   }, [diagram, selectedNodeId, selectedEdgeId]);
 
   async function runMutation<T>(
@@ -124,8 +142,10 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       });
       setDiagram(payload.diagram);
       setError(null);
+      lastMutationErrorRef.current = null;
       return payload;
     } catch (err) {
+      lastMutationErrorRef.current = errorText(err);
       setError(errorText(err));
       try {
         const fresh = await apiGet<{ diagram: DiagramDto }>(
@@ -430,6 +450,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         void deleteSelectedRef.current();
         return;
       }
+      if (event.key === "Escape" && gifPickerTargetRef.current) return;
       if (event.key === "Escape" && (connectMode || selectedNodeId || selectedEdgeId)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -450,6 +471,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     return map;
   }, [graph]);
   const selectedEdge = graph?.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
+  const selectedNode = graph?.nodes.find((node) => node.id === selectedNodeId) ?? null;
 
   if (!diagram || !graph) {
     return (
@@ -544,6 +566,13 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       ) : null}
 
       <div className="diagramCanvas">
+        <GifDecorationCanvas
+          layer="node"
+          graph={graph}
+          viewWidth={viewWidth}
+          viewHeight={viewHeight}
+          token={token}
+        />
         <svg
           ref={svgRef}
           className="diagramSvg"
@@ -600,11 +629,14 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                 key={edge.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`Edge ${fromLabel} to ${toLabel}${edge.label ? `: ${edge.label}` : ""}`}
+                aria-label={`Edge ${fromLabel} to ${toLabel}${edge.label ? `: ${edge.label}` : ""}${edge.gifAssetId ? ", GIF decoration" : ""}`}
                 data-edge-id={edge.id}
                 data-edge-routing={edge.routing}
                 data-edge-style={edge.style}
                 data-edge-arrow={edge.arrow}
+                data-gif-decoration={
+                  edge.gifAssetId ? (edge.gifPlacement ?? "midpoint") : undefined
+                }
                 className={`diagramEdge${selected ? " selected" : ""}`}
                 onPointerDown={(event) => onEdgePointerDown(event, edge)}
                 onKeyDown={(event) => {
@@ -677,10 +709,11 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                 key={node.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`Node ${label}, ${node.shape}`}
+                aria-label={`Node ${label}, ${node.shape}${node.gifAssetId ? ", GIF decoration" : ""}`}
                 aria-pressed={source ? true : undefined}
                 data-node-id={node.id}
                 data-node-shape={node.shape}
+                data-gif-decoration={node.gifAssetId ? (node.gifPlacement ?? "tile") : undefined}
                 className="diagramNode"
                 onPointerDown={(event) => onNodePointerDown(event, node)}
                 onDoubleClick={(event) => onNodeDoubleClick(event, node)}
@@ -690,7 +723,8 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                   <path
                     className="diagramNodeShape"
                     d={`M ${cx} ${node.y} L ${node.x + node.w} ${cy} L ${cx} ${node.y + node.h} L ${node.x} ${cy} Z`}
-                    fill={fill}
+                    fill={node.gifAssetId ? "none" : fill}
+                    pointerEvents={node.gifAssetId ? "all" : undefined}
                     stroke={stroke}
                     strokeWidth={strokeWidth}
                   />
@@ -702,7 +736,8 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                     width={node.w}
                     height={node.h}
                     rx={node.shape === "pill" ? Math.min(node.h / 2, node.w / 2) : 8}
-                    fill={fill}
+                    fill={node.gifAssetId ? "none" : fill}
+                    pointerEvents={node.gifAssetId ? "all" : undefined}
                     stroke={stroke}
                     strokeWidth={strokeWidth}
                   />
@@ -743,6 +778,10 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                     dominantBaseline="central"
                     fontSize={15}
                     fill="#eef2f8"
+                    stroke={node.gifAssetId ? "#0e0e12" : undefined}
+                    strokeWidth={node.gifAssetId ? 3 : undefined}
+                    paintOrder={node.gifAssetId ? "stroke" : undefined}
+                    strokeLinejoin={node.gifAssetId ? "round" : undefined}
                     pointerEvents="none"
                   >
                     {label}
@@ -773,7 +812,51 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             );
           })}
         </svg>
+        <GifDecorationCanvas
+          layer="edge"
+          graph={graph}
+          viewWidth={viewWidth}
+          viewHeight={viewHeight}
+          token={token}
+        />
       </div>
+
+      {selectedNode && !connectMode ? (
+        <fieldset className="diagramEdgeEditor diagramNodeEditor" aria-label="Node editor">
+          <button
+            type="button"
+            className="diagramTool"
+            aria-label={selectedNode.gifAssetId ? "Change node GIF" : "Choose node GIF"}
+            onClick={() => setGifPickerTarget({ kind: "node", id: selectedNode.id })}
+          >
+            {selectedNode.gifAssetId ? "Change GIF" : "Choose GIF"}
+          </button>
+          <label className="diagramField">
+            <span>GIF placement</span>
+            <select
+              aria-label="Node GIF placement"
+              value={selectedNode.gifPlacement ?? "tile"}
+              disabled={!selectedNode.gifAssetId}
+              onChange={(event) =>
+                void patchNode(selectedNode.id, { gifPlacement: event.target.value })
+              }
+            >
+              <option value="tile">Tile</option>
+              <option value="background">Background</option>
+            </select>
+          </label>
+          {selectedNode.gifAssetId ? (
+            <button
+              type="button"
+              className="diagramDanger"
+              aria-label="Remove node GIF"
+              onClick={() => void patchNode(selectedNode.id, { gifAssetId: null })}
+            >
+              Remove GIF
+            </button>
+          ) : null}
+        </fieldset>
+      ) : null}
 
       {selectedEdge ? (
         <fieldset className="diagramEdgeEditor" aria-label="Edge editor">
@@ -834,6 +917,38 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
           </label>
           <button
             type="button"
+            className="diagramTool"
+            aria-label={selectedEdge.gifAssetId ? "Change edge GIF" : "Choose edge GIF"}
+            onClick={() => setGifPickerTarget({ kind: "edge", id: selectedEdge.id })}
+          >
+            {selectedEdge.gifAssetId ? "Change GIF" : "Choose GIF"}
+          </button>
+          <label className="diagramField">
+            <span>GIF placement</span>
+            <select
+              aria-label="Edge GIF placement"
+              value={selectedEdge.gifPlacement ?? "midpoint"}
+              disabled={!selectedEdge.gifAssetId}
+              onChange={(event) =>
+                void patchEdge(selectedEdge.id, { gifPlacement: event.target.value })
+              }
+            >
+              <option value="midpoint">Midpoint</option>
+              <option value="head">Head</option>
+            </select>
+          </label>
+          {selectedEdge.gifAssetId ? (
+            <button
+              type="button"
+              className="diagramDanger"
+              aria-label="Remove edge GIF"
+              onClick={() => void patchEdge(selectedEdge.id, { gifAssetId: null })}
+            >
+              Remove GIF
+            </button>
+          ) : null}
+          <button
+            type="button"
             className="diagramDanger"
             aria-label="Delete edge"
             onClick={() => void deleteElements([selectedEdge.id])}
@@ -842,6 +957,40 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
           </button>
         </fieldset>
       ) : null}
+
+      {gifPickerTarget
+        ? createPortal(
+            <GifPicker
+              onClose={() => setGifPickerTarget(null)}
+              onPickAsset={async (assetId) => {
+                const target = gifPickerTarget;
+                const current = diagramRef.current;
+                if (!current) return "The diagram is not loaded yet.";
+                const result =
+                  target.kind === "node"
+                    ? await runMutation(
+                        `/api/diagrams/${encodeURIComponent(current.id)}/nodes`,
+                        "PATCH",
+                        {
+                          nodes: [{ id: target.id, patch: { gifAssetId: assetId } }],
+                          expected_rev: current.rev,
+                        },
+                      )
+                    : await runMutation(
+                        `/api/diagrams/${encodeURIComponent(current.id)}/edges`,
+                        "PATCH",
+                        {
+                          edges: [{ id: target.id, patch: { gifAssetId: assetId } }],
+                          expected_rev: current.rev,
+                        },
+                      );
+                if (!result) return lastMutationErrorRef.current ?? "Couldn't attach the GIF.";
+                return null;
+              }}
+            />,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

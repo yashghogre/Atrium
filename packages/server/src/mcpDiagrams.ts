@@ -99,7 +99,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Add diagram nodes",
       description:
-        'Add basic nodes to a diagram in one transaction. Each node takes { id?, shape? or kind?, label?, x?, y?, w?, h?, style? }; shape is "box", "diamond" or "pill" (default box). Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. Optionally pass expected_rev to guard against concurrent edits (mismatch fails with stale_rev).',
+        'Add basic nodes to a diagram in one transaction. Each node takes { id?, shape? or kind?, label?, x?, y?, w?, h?, style?, gifAssetId?, gifPlacement? }; shape is "box", "diamond" or "pill" (default box). gifAssetId attaches a GIF Decoration from this Garden\'s Assets (must be image/gif and at most 2 MB); gifPlacement is "tile" (default) or "background". Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. Optionally pass expected_rev to guard against concurrent edits (mismatch fails with stale_rev).',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -145,14 +145,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Update diagram nodes",
       description:
-        "Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, shape?, style?, x?, y?, w?, h? }, expected_rev? } where expected_rev (per entry or top-level expected_rev) must match the loaded diagram revision or the call fails with stale_rev. Unknown node ids fail with not_found; invalid values fail with invalid.",
+        'Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, shape?, kind?, style?, x?, y?, w?, h?, gifAssetId?, gifPlacement? }, expected_rev? } where expected_rev (per entry or top-level expected_rev) must match the loaded diagram revision or the call fails with stale_rev. gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "tile" (default) or "background" and requires a decoration. Unknown node ids fail with not_found; missing, non-GIF or oversized Assets and invalid values fail with not_found or invalid and leave the diagram unchanged.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
         nodes: z
           .unknown()
           .describe(
-            "Array of updates: { id, patch: { label?, shape?, kind?, style?, x?, y?, w?, h? }, expected_rev? }.",
+            'Array of updates: { id, patch: { label?, shape?, kind?, style?, x?, y?, w?, h?, gifAssetId?: string | null, gifPlacement?: "tile" | "background" }, expected_rev? }.',
           ),
         expected_rev: z
           .number()
@@ -191,14 +191,14 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Connect diagram nodes",
       description:
-        'Connect existing diagram nodes with styled edges. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" } (defaults: solid, forward, elbow). Both endpoints must already exist in the diagram; missing endpoints fail with not_found and self-links with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. Optionally pass expected_rev.',
+        'Connect existing diagram nodes with styled edges and optional GIF stickers. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc", gifAssetId?, gifPlacement? } (defaults: solid, forward, elbow, no sticker). gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "midpoint" (default) or "head". When an edge with the given id already exists and connects the same two nodes, its provided fields and decoration are updated in place, which is how edge stickers are attached, moved or removed; otherwise explicit new ids must be unused. Both endpoints must already exist; missing endpoints fail with not_found and self-links with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. Optionally pass expected_rev.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
         edges: z
           .unknown()
           .describe(
-            'Array of edges: { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc" }.',
+            'Array of edges: { id?, from, to, label?, style?: "solid" | "dashed", arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc", gifAssetId?: string | null, gifPlacement?: "midpoint" | "head" }.',
           ),
         expected_rev: z
           .number()
@@ -352,7 +352,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Get diagram",
       description:
-        "Read a diagram by id (or Diagram Card id): typed graph nodes and edges with stable ids, generated Mermaid source, source hash, theme, layout info and revision. Nodes carry id, kind, shape (box/diamond/pill), label, x, y, w, h and optional style; edges carry id, from, to, label, style (solid/dashed), arrow (forward/back/both/none) and routing (elbow/straight/arc).",
+        'Read a diagram by id (or Diagram Card id): typed graph nodes and edges with stable ids, generated Mermaid source, source hash, theme, layout info and revision. Nodes carry id, kind, shape (box/diamond/pill), label, x, y, w, h and optional style; edges carry id, from, to, label, style (solid/dashed), arrow (forward/back/both/none) and routing (elbow/straight/arc). Decorated nodes and edges also carry gifAssetId and gifPlacement (nodes: "tile" | "background"; edges: "midpoint" | "head"). GIF Decorations stay canvas-only: Mermaid is unchanged except an optional trailing %% gif comment.',
       inputSchema: {
         garden_id: z
           .string()

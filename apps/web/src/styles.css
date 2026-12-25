@@ -2781,6 +2781,11 @@ button {
   white-space: nowrap;
 }
 
+.gifAssetSize {
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
 /* ---------- save board as template dialog ---------- */
 .templateDialogBackdrop {
   position: fixed;
@@ -3109,10 +3114,38 @@ button {
 }
 
 .diagramSvg {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+
+.diagramGifLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.diagramGifCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.diagramGifNodeLayer {
+  z-index: 0;
+}
+
+.diagramGifEdgeLayer {
+  z-index: 2;
+}
+
+.diagramNodeEditor {
+  z-index: 6;
 }
 
 .diagramNode {

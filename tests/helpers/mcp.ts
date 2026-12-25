@@ -336,6 +336,8 @@ export interface DiagramNodeView {
   w: number;
   h: number;
   style?: Record<string, unknown>;
+  gifAssetId?: string;
+  gifPlacement?: string;
 }
 
 export interface OutlineFrameView {
@@ -487,6 +489,8 @@ export interface DiagramEdgeView {
   style: string;
   arrow: string;
   routing: string;
+  gifAssetId?: string;
+  gifPlacement?: string;
 }
 
 export interface DiagramView {
