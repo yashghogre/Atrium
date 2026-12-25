@@ -1,1 +1,8 @@
 .devlocal/*
+node_modules/
+dist/
+apps/web/dist/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.DS_Store

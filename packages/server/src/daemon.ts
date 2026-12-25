@@ -1,0 +1,112 @@
+import type { Server, ServerWebSocket } from "bun";
+import { createHandler, type DaemonContext, resolveWebDist, type WsData } from "./http";
+import {
+  acquireDaemonLock,
+  checkHealth,
+  type DaemonRuntime,
+  idleTimeoutMs,
+  newToken,
+  readRuntime,
+  releaseDaemonLock,
+  removeRuntimeFileOwnedBy,
+  writeRuntimeFile,
+} from "./runtime";
+
+/** Run the machine-wide daemon until it is asked to stop or goes idle. */
+export async function runDaemon(): Promise<void> {
+  if (!acquireDaemonLock()) return;
+
+  let server: Server<WsData> | null = null;
+  let idleTimer: ReturnType<typeof setInterval> | null = null;
+  let context: DaemonContext | null = null;
+  let runtime: DaemonRuntime | null = null;
+
+  const shutdown = () => {
+    if (idleTimer) clearInterval(idleTimer);
+    idleTimer = null;
+    if (server) {
+      try {
+        server.stop(true);
+      } catch {
+        // Already stopped.
+      }
+      server = null;
+    }
+    if (context) {
+      for (const store of context.stores.values()) {
+        try {
+          store.close();
+        } catch {
+          // Closing an already closed database is harmless.
+        }
+      }
+      context.stores.clear();
+    }
+    if (runtime) {
+      removeRuntimeFileOwnedBy(runtime.token);
+      runtime = null;
+    }
+    releaseDaemonLock();
+  };
+
+  try {
+    const existing = readRuntime();
+    if (existing && (await checkHealth(existing))) {
+      // Another daemon became healthy before us; release the lock and leave it running.
+      releaseDaemonLock();
+      return;
+    }
+
+    const token = newToken();
+    const startedAt = Date.now();
+    context = {
+      token,
+      pid: process.pid,
+      startedAt,
+      lastActivity: startedAt,
+      webDist: resolveWebDist(),
+      stores: new Map(),
+      wsClients: new Set<ServerWebSocket<WsData>>(),
+    };
+    const ctx = context;
+    const handler = createHandler(ctx);
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: handler.fetch,
+      websocket: handler.websocket,
+    });
+
+    runtime = { pid: process.pid, port: server.port as number, token, startedAt };
+    writeRuntimeFile(runtime);
+
+    const timeout = idleTimeoutMs();
+    const tick = Math.max(25, Math.min(500, Math.floor(timeout / 4)));
+    idleTimer = setInterval(() => {
+      if (ctx.wsClients.size > 0) return;
+      if (Date.now() - ctx.lastActivity >= timeout) {
+        shutdown();
+      }
+    }, tick);
+
+    const onSignal = () => {
+      shutdown();
+      process.exit(0);
+    };
+    process.once("SIGTERM", onSignal);
+    process.once("SIGINT", onSignal);
+
+    await new Promise<void>((resolve) => {
+      const wait = () => {
+        if (!runtime) {
+          resolve();
+          return;
+        }
+        setTimeout(wait, 50);
+      };
+      wait();
+    });
+  } finally {
+    shutdown();
+  }
+}

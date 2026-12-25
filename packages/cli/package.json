@@ -1,0 +1,16 @@
+{
+  "name": "@atrium/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "atrium": "./src/index.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@atrium/core": "workspace:*",
+    "@atrium/server": "workspace:*"
+  }
+}

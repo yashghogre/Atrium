@@ -1,0 +1,234 @@
+import { useEffect, useState } from "react";
+import { useAtrium } from "./store";
+
+const SPACES = [
+  { space: "map", label: "Map", empty: "" },
+  { space: "brain", label: "Brain", empty: "No boards yet" },
+  { space: "work", label: "Work", empty: "No boards yet" },
+  { space: "inbox", label: "Inbox", empty: "" },
+  { space: "archive", label: "Archive", empty: "Nothing archived" },
+] as const;
+
+const SPACE_LABELS: Record<string, string> = {
+  map: "Map",
+  brain: "Brain",
+  work: "Work",
+  inbox: "Inbox",
+  archive: "Archive",
+};
+
+const EMPTY_COPY: Record<string, string> = {
+  map: "Your Garden's pinned overview will live here.",
+  inbox: "Quick captures and unfiled agent findings land here.",
+  brain: "Boards that explain how parts of the system work will live here.",
+  work: "Plans, research and decisions will live here.",
+  archive: "Finished Boards move here and stay searchable.",
+};
+
+function Sidebar() {
+  const gardens = useAtrium((state) => state.gardens);
+  const gardenId = useAtrium((state) => state.gardenId);
+  const boards = useAtrium((state) => state.boards);
+  const activeBoard = useAtrium((state) => state.activeBoard);
+  const selectGarden = useAtrium((state) => state.selectGarden);
+  const selectBoard = useAtrium((state) => state.selectBoard);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const currentGarden = gardens.find((garden) => garden.id === gardenId) ?? null;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
+  return (
+    <aside className="sidebar">
+      <div className="gardenSwitchWrap">
+        <button
+          type="button"
+          className="gardenSwitch"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <span className="logo" aria-hidden="true">
+            🌱
+          </span>
+          <span className="gardenMeta">
+            <b>{currentGarden?.name ?? "Atrium"}</b>
+            <span className="sub">local garden · your machine</span>
+          </span>
+          <span className="chev" aria-hidden="true">
+            ▾
+          </span>
+        </button>
+        {menuOpen && (
+          <div className="gardenMenu" role="menu" aria-label="Switch garden">
+            {gardens.map((garden) => (
+              <button
+                key={garden.id}
+                type="button"
+                role="menuitem"
+                className={`gardenOption ${garden.id === gardenId ? "on" : ""}`}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void selectGarden(garden.id);
+                }}
+              >
+                <b>{garden.name}</b>
+                <span>{garden.path}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <nav id="nav" aria-label="Spaces">
+        {SPACES.map((definition) => {
+          const spaceBoards = boards.filter((board) => board.space === definition.space);
+          return (
+            <section key={definition.space} className="spaceGroup" aria-label={definition.label}>
+              <h2 className="navLabel">
+                {definition.label}
+                {spaceBoards.length > 0 ? (
+                  <span aria-hidden="true">{spaceBoards.length}</span>
+                ) : null}
+              </h2>
+              {spaceBoards.map((board) => {
+                const active = activeBoard?.id === board.id;
+                return (
+                  <button
+                    key={board.id}
+                    type="button"
+                    className={`navItem ${active ? "on" : ""}`}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => void selectBoard(board.id)}
+                  >
+                    <i className={`dot ${board.type}`} aria-hidden="true" />
+                    <span>{board.title}</span>
+                    {board.card_count > 0 ? (
+                      <span className="badge muted">{board.card_count}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+              {spaceBoards.length === 0 && definition.empty ? (
+                <p className="spaceEmpty">{definition.empty}</p>
+              ) : null}
+            </section>
+          );
+        })}
+      </nav>
+    </aside>
+  );
+}
+
+function Stage() {
+  const ready = useAtrium((state) => state.ready);
+  const loading = useAtrium((state) => state.loading);
+  const error = useAtrium((state) => state.error);
+  const gardens = useAtrium((state) => state.gardens);
+  const activeBoard = useAtrium((state) => state.activeBoard);
+
+  if (!ready || (loading && !activeBoard && gardens.length > 0)) {
+    return (
+      <main className="stage">
+        <div className="centeredMessage">Loading…</div>
+      </main>
+    );
+  }
+  if (error) {
+    return (
+      <main className="stage">
+        <div className="centeredMessage" role="alert">
+          <h1>Atrium could not load this Garden</h1>
+          <p>{error}</p>
+        </div>
+      </main>
+    );
+  }
+  if (gardens.length === 0) {
+    return (
+      <main className="stage">
+        <div className="centeredMessage">
+          <h1>No Gardens yet</h1>
+          <p>Run `atrium init` in a project folder, then reload this page.</p>
+        </div>
+      </main>
+    );
+  }
+  if (!activeBoard) {
+    return (
+      <main className="stage">
+        <div className="centeredMessage">
+          <h1>This Garden has no Boards</h1>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="stage">
+      <div className="board">
+        <div className="grid" aria-hidden="true" />
+        <header className="topbar">
+          <div className="crumb">
+            <span className="crumbSpace">
+              {SPACE_LABELS[activeBoard.space] ?? activeBoard.space}
+            </span>
+            <span className="sep" aria-hidden="true">
+              /
+            </span>
+            <h1 className="crumbTitle">{activeBoard.title}</h1>
+          </div>
+          <span className="chip">{activeBoard.type}</span>
+        </header>
+        <section className="emptyState" aria-label={`${activeBoard.title} board`}>
+          <h2>This board is empty</h2>
+          <p>{EMPTY_COPY[activeBoard.space] ?? "Cards will appear here."}</p>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export function App() {
+  const init = useAtrium((state) => state.init);
+  const token = useAtrium((state) => state.token);
+
+  useEffect(() => {
+    void init();
+  }, [init]);
+
+  useEffect(() => {
+    if (!token) return;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    const connect = () => {
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(
+        `${protocol}://${window.location.host}/ws?token=${encodeURIComponent(token)}&client=web`,
+      );
+      socket.addEventListener("close", () => {
+        if (!closed) retry = setTimeout(connect, 1000);
+      });
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) clearTimeout(retry);
+      socket?.close();
+    };
+  }, [token]);
+
+  return (
+    <div className="app">
+      <Sidebar />
+      <Stage />
+    </div>
+  );
+}

@@ -1,0 +1,204 @@
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import {
+  type GardenRecord,
+  type GardenStore,
+  getGarden,
+  listGardens,
+  openGardenStore,
+} from "@atrium/core";
+import type { Server, ServerWebSocket } from "bun";
+
+export interface WsData {
+  client: string;
+}
+
+export interface DaemonContext {
+  token: string;
+  pid: number;
+  startedAt: number;
+  lastActivity: number;
+  webDist: string | null;
+  stores: Map<string, GardenStore>;
+  wsClients: Set<ServerWebSocket<WsData>>;
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".map": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+};
+
+export function resolveWebDist(): string | null {
+  const candidates = [
+    process.env.ATRIUM_WEB_DIST,
+    path.resolve(import.meta.dir, "../../../apps/web/dist"),
+    path.resolve(path.dirname(process.execPath), "web"),
+    path.resolve(process.cwd(), "apps/web/dist"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(path.join(candidate, "index.html"))) return path.resolve(candidate);
+  }
+  return null;
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) return null;
+  return header.slice("Bearer ".length);
+}
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function jsonError(status: number, code: string, message: string): Response {
+  return json({ error: { code, message } }, status);
+}
+
+function getStore(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
+  if (!existsSync(garden.db_path)) return null;
+  const key = `${garden.id}:${garden.db_path}`;
+  let store = ctx.stores.get(key);
+  if (!store) {
+    store = openGardenStore(garden.db_path);
+    ctx.stores.set(key, store);
+  }
+  return store;
+}
+
+function serveStatic(ctx: DaemonContext, request: Request, pathname: string): Response {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  if (!ctx.webDist) {
+    return new Response(
+      "Atrium Web UI is not built. Run `bun run build:web` or set ATRIUM_WEB_DIST.",
+      { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+    );
+  }
+  const dist = ctx.webDist;
+  let rel: string;
+  try {
+    rel = decodeURIComponent(pathname);
+  } catch {
+    return new Response("Bad Request", { status: 400 });
+  }
+  const target = path.resolve(dist, `.${rel}`);
+  if (target !== dist && !target.startsWith(dist + path.sep)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  let file = target;
+  if (!existsSync(file) || statSync(file).isDirectory()) {
+    // SPA fallback: extension-less paths load the app shell.
+    if (path.extname(rel) !== "") return new Response("Not Found", { status: 404 });
+    file = path.join(dist, "index.html");
+  }
+  const ext = path.extname(file).toLowerCase();
+  const headers: Record<string, string> = {
+    "content-type": CONTENT_TYPES[ext] ?? "application/octet-stream",
+    "cache-control": "no-cache",
+  };
+  if (request.method === "HEAD") return new Response(null, { headers });
+  return new Response(Bun.file(file), { headers });
+}
+
+function handleApi(ctx: DaemonContext, request: Request, url: URL): Response {
+  if (request.method !== "GET")
+    return jsonError(405, "method_not_allowed", "Only GET is supported.");
+  const pathname = url.pathname;
+  if (pathname === "/api/health") {
+    return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: "0.1.0" });
+  }
+  if (pathname === "/api/gardens") {
+    return json({ gardens: listGardens() });
+  }
+  const boardsMatch = /^\/api\/gardens\/([^/]+)\/boards$/.exec(pathname);
+  if (boardsMatch) {
+    const gardenId = decodeURIComponent(boardsMatch[1] as string);
+    const garden = getGarden(gardenId);
+    if (!garden) return jsonError(404, "not_found", `Garden ${gardenId} is not registered.`);
+    const store = getStore(ctx, garden);
+    if (!store) {
+      return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
+    }
+    return json({ garden, boards: store.listBoards(garden.id) });
+  }
+  const boardMatch = /^\/api\/boards\/([^/]+)$/.exec(pathname);
+  if (boardMatch) {
+    const boardId = decodeURIComponent(boardMatch[1] as string);
+    for (const garden of listGardens()) {
+      const store = getStore(ctx, garden);
+      if (!store) continue;
+      const detail = store.getBoard(garden.id, boardId);
+      if (detail) return json({ garden, board: detail.board, cards: detail.cards });
+    }
+    return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+  }
+  return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
+}
+
+export function createHandler(ctx: DaemonContext) {
+  return {
+    async fetch(request: Request, server: Server<WsData>): Promise<Response | undefined> {
+      const url = new URL(request.url);
+
+      if (url.pathname === "/ws") {
+        const token = url.searchParams.get("token") ?? "";
+        if (!token || !tokensEqual(token, ctx.token)) {
+          return jsonError(401, "unauthorized", "A valid token is required.");
+        }
+        const client = url.searchParams.get("client") ?? "web";
+        if (server.upgrade(request, { data: { client } })) return undefined;
+        return jsonError(400, "bad_request", "WebSocket upgrade required.");
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        const token = bearerToken(request);
+        if (!token || !tokensEqual(token, ctx.token)) {
+          return jsonError(401, "unauthorized", "A valid token is required.");
+        }
+        ctx.lastActivity = Date.now();
+        try {
+          return handleApi(ctx, request, url);
+        } catch (error) {
+          console.error("[atrium daemon] request failed:", error);
+          return jsonError(500, "internal", "Internal daemon error.");
+        }
+      }
+
+      return serveStatic(ctx, request, url.pathname);
+    },
+    websocket: {
+      open(ws: ServerWebSocket<WsData>) {
+        ctx.wsClients.add(ws);
+        ctx.lastActivity = Date.now();
+        ws.send(JSON.stringify({ type: "hello", client: ws.data.client }));
+      },
+      message(ws: ServerWebSocket<WsData>, message: string | Buffer) {
+        ctx.lastActivity = Date.now();
+        if (String(message) === "ping") ws.send(JSON.stringify({ type: "pong" }));
+      },
+      close(ws: ServerWebSocket<WsData>) {
+        ctx.wsClients.delete(ws);
+        ctx.lastActivity = Date.now();
+      },
+    },
+  };
+}
