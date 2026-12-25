@@ -5,7 +5,7 @@
 # installs the atrium binary and its web/ assets into ~/.local/bin (or --dir).
 set -eu
 
-DEFAULT_REPO="yashghogre/atrium"
+DEFAULT_REPO="yashghogre/Atrium"
 
 VERSION="${ATRIUM_VERSION:-latest}"
 INSTALL_DIR="${ATRIUM_INSTALL_DIR:-}"
@@ -40,7 +40,7 @@ Options:
 
 The archive is installed as <dir>/atrium and <dir>/web/. SHA-256 is verified
 before anything is written, so a bad download never touches an existing install.
-On Windows use npm (npm i -g @atrium/cli) or the .zip archive from GitHub Releases.
+On Windows use npm (npm i -g atrium-cli) or the .zip archive from GitHub Releases.
 EOF
 }
 
@@ -116,7 +116,7 @@ case "$OS_NAME" in
   Darwin) OS="darwin" ;;
   Linux) OS="linux" ;;
   *)
-    fail "Unsupported operating system: $OS_NAME. Atrium's installer supports macOS and Linux; on Windows use npm (npm i -g @atrium/cli) or download the .zip archive from GitHub Releases."
+    fail "Unsupported operating system: $OS_NAME. Atrium's installer supports macOS and Linux; on Windows use npm (npm i -g atrium-cli) or download the .zip archive from GitHub Releases."
     ;;
 esac
 

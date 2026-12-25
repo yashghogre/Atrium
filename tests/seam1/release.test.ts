@@ -537,18 +537,18 @@ describe("npm package staging and launcher", () => {
 
     const launcherDir = path.join(outDir, "atrium-cli");
     const launcher = JSON.parse(readFileSync(path.join(launcherDir, "package.json"), "utf8"));
-    expect(launcher.name).toBe("@atrium/cli");
+    expect(launcher.name).toBe("atrium-cli");
     expect(launcher.version).toBe("0.1.0");
     expect(launcher.license).toBe("MIT");
     expect(existsSync(path.join(launcherDir, "LICENSE"))).toBe(true);
     expect(launcher.bin).toEqual({ atrium: "bin/atrium.js" });
     expect(launcher.dependencies).toBeUndefined();
     expect(launcher.optionalDependencies).toEqual({
-      "@atrium/cli-darwin-arm64": "0.1.0",
-      "@atrium/cli-darwin-x64": "0.1.0",
-      "@atrium/cli-linux-x64": "0.1.0",
-      "@atrium/cli-linux-arm64": "0.1.0",
-      "@atrium/cli-windows-x64": "0.1.0",
+      "atrium-cli-darwin-arm64": "0.1.0",
+      "atrium-cli-darwin-x64": "0.1.0",
+      "atrium-cli-linux-x64": "0.1.0",
+      "atrium-cli-linux-arm64": "0.1.0",
+      "atrium-cli-windows-x64": "0.1.0",
     });
     expect(launcher.repository.url).toBe("https://github.com/acme/atrium");
     expect(launcher.publishConfig).toEqual({ access: "public" });
@@ -560,7 +560,7 @@ describe("npm package staging and launcher", () => {
     for (const spec of PLATFORM_SPECS) {
       const pkgDir = path.join(outDir, `atrium-cli-${spec.name}`);
       const manifest = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8"));
-      expect(manifest.name).toBe(`@atrium/cli-${spec.name}`);
+      expect(manifest.name).toBe(`atrium-cli-${spec.name}`);
       expect(manifest.version).toBe("0.1.0");
       expect(manifest.license).toBe("MIT");
       expect(existsSync(path.join(pkgDir, "LICENSE"))).toBe(true);
@@ -580,13 +580,17 @@ describe("npm package staging and launcher", () => {
     const { outDir } = stageFakeReleasePackages();
     const spec = currentPlatformSpec();
     const app = tempDir("launcher-app");
-    const scopeDir = path.join(app, "node_modules", "@atrium");
-    mkdirSync(scopeDir, { recursive: true });
-    cpSync(path.join(outDir, "atrium-cli"), path.join(scopeDir, "cli"), { recursive: true });
-    cpSync(path.join(outDir, `atrium-cli-${spec.name}`), path.join(scopeDir, `cli-${spec.name}`), {
+    const modulesDir = path.join(app, "node_modules");
+    mkdirSync(modulesDir, { recursive: true });
+    cpSync(path.join(outDir, "atrium-cli"), path.join(modulesDir, "atrium-cli"), {
       recursive: true,
     });
-    const launcher = path.join(scopeDir, "cli", "bin", "atrium.js");
+    cpSync(
+      path.join(outDir, `atrium-cli-${spec.name}`),
+      path.join(modulesDir, `atrium-cli-${spec.name}`),
+      { recursive: true },
+    );
+    const launcher = path.join(modulesDir, "atrium-cli", "bin", "atrium.js");
 
     const version = run("node", [launcher, "--version"], { cwd: app, env: cleanEnv() });
     expect(version.code).toBe(0);
@@ -597,15 +601,21 @@ describe("npm package staging and launcher", () => {
     expect(passthrough.stdout.trim()).toBe("fake-atrium hello world");
 
     const missingApp = tempDir("launcher-missing");
-    const missingScope = path.join(missingApp, "node_modules", "@atrium");
-    mkdirSync(missingScope, { recursive: true });
-    cpSync(path.join(outDir, "atrium-cli"), path.join(missingScope, "cli"), { recursive: true });
-    const missing = run("node", [path.join(missingScope, "cli", "bin", "atrium.js"), "--version"], {
-      cwd: missingApp,
-      env: cleanEnv(),
+    const missingModules = path.join(missingApp, "node_modules");
+    mkdirSync(missingModules, { recursive: true });
+    cpSync(path.join(outDir, "atrium-cli"), path.join(missingModules, "atrium-cli"), {
+      recursive: true,
     });
+    const missing = run(
+      "node",
+      [path.join(missingModules, "atrium-cli", "bin", "atrium.js"), "--version"],
+      {
+        cwd: missingApp,
+        env: cleanEnv(),
+      },
+    );
     expect(missing.code).not.toBe(0);
-    expect(missing.stderr).toContain(`@atrium/cli-${spec.name}`);
+    expect(missing.stderr).toContain(`atrium-cli-${spec.name}`);
     expect(missing.stderr).toContain("not installed");
   });
 });

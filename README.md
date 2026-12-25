@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yashghogre/atrium/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yashghogre/atrium/ci.yml?branch=main&label=CI&style=flat-square"></a>
-  <a href="https://github.com/yashghogre/atrium/releases"><img alt="Release" src="https://img.shields.io/github/v/release/yashghogre/atrium?style=flat-square"></a>
-  <a href="https://www.npmjs.com/package/@atrium/cli"><img alt="npm" src="https://img.shields.io/npm/v/@atrium/cli?style=flat-square"></a>
+  <a href="https://github.com/yashghogre/Atrium/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yashghogre/Atrium/ci.yml?branch=main&label=CI&style=flat-square"></a>
+  <a href="https://github.com/yashghogre/Atrium/releases"><img alt="Release" src="https://img.shields.io/github/v/release/yashghogre/Atrium?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/atrium-cli"><img alt="npm" src="https://img.shields.io/npm/v/atrium-cli?style=flat-square"></a>
   <img alt="MCP: 35 tools" src="https://img.shields.io/badge/MCP-35%20tools-2b7a52?style=flat-square">
   <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-6b7280?style=flat-square">
-  <a href="https://github.com/yashghogre/atrium/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4a5261?style=flat-square"></a>
+  <a href="https://github.com/yashghogre/Atrium/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-4a5261?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -24,30 +24,30 @@ The banner and logo sources live in [docs/assets/](docs/assets/).
 With npm or Bun (Node.js is required, Bun is not):
 
 ```sh
-npm install -g @atrium/cli
-# or: bun add -g @atrium/cli
-# one-off: npx @atrium/cli init
+npm install -g atrium-cli
+# or: bun add -g atrium-cli
+# one-off: npx atrium-cli init
 ```
 
-The npm package is scoped as `@atrium/cli` because the unscoped `atrium` name is
-already taken on npm. Platform binaries are installed as optional dependencies.
+The npm package is `atrium-cli` (the unscoped `atrium` name is already taken on
+npm). Platform binaries are installed as optional dependencies.
 
 On macOS and Linux without Node or Bun, use the curl installer:
 
 ```sh
-curl -fsSL https://github.com/yashghogre/atrium/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/yashghogre/Atrium/releases/latest/download/install.sh | sh
 ```
 
 Install a specific version into a chosen directory:
 
 ```sh
-curl -fsSL https://github.com/yashghogre/atrium/releases/download/v0.1.0/install.sh | sh -s -- \
+curl -fsSL https://github.com/yashghogre/Atrium/releases/download/v0.1.0/install.sh | sh -s -- \
   --version v0.1.0 --dir "$HOME/.local/bin"
 ```
 
 The installer verifies SHA-256 before installing `atrium` and its `web/` assets.
 Windows can use npm or the `atrium-vX.Y.Z-windows-x64.zip` release archive.
-Replace `yashghogre/atrium` with the repository slug if it differs; the
+Replace `yashghogre/Atrium` with the repository slug if it differs; the
 installer also accepts `--repo OWNER/REPO` or `ATRIUM_REPO`.
 
 ## Quick start

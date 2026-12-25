@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
  * Stage publishable npm package directories from the built release archives:
- *   @atrium/cli-darwin-arm64, ...-darwin-x64, ...-linux-x64, ...-linux-arm64, ...-windows-x64
- *   @atrium/cli (launcher with the platform packages pinned as optionalDependencies)
+ *   atrium-cli-darwin-arm64, ...-darwin-x64, ...-linux-x64, ...-linux-arm64, ...-windows-x64
+ *   atrium-cli (launcher with the platform packages pinned as optionalDependencies)
  *
  * Platform packages carry the compiled binary and web/ next to it under bin/.
  * Nothing is published here; the release workflow runs `npm publish` on each

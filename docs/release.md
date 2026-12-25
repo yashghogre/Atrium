@@ -15,7 +15,7 @@ Files that implement the pipeline:
 | `scripts/release-metadata.ts` | Writes `SHA256SUMS` and `provenance.json` |
 | `scripts/release-notes.ts` | Generates release notes from conventional commits |
 | `scripts/prepare-npm-packages.ts` | Stages the six publishable npm package directories from archives |
-| `packages/cli/launcher/atrium.js` | JS launcher shipped in `@atrium/cli` |
+| `packages/cli/launcher/atrium.js` | JS launcher shipped in `atrium-cli` |
 | `install.sh` | Curl installer for macOS and Linux |
 | `scripts/test-installer.sh` | Tests the installer against a local folder of release assets |
 | `.github/workflows/release.yml` | Tag-driven release workflow |
@@ -38,25 +38,25 @@ Files that implement the pipeline:
 ## Install layout and npm packages
 
 The unscoped npm name `atrium` is already taken on npmjs.com (a `0.0.0`
-placeholder by another publisher, checked 2026-12-25), so Atrium publishes under
-the `@atrium` scope:
+placeholder by another publisher, checked 2026-12-25), so Atrium publishes as
+`atrium-cli` with unscoped platform packages:
 
 | Package | Contents |
 | --- | --- |
-| `@atrium/cli` | JS launcher (`bin/atrium.js`), `optionalDependencies` pinned to the exact version of each platform package |
-| `@atrium/cli-darwin-arm64` | `bin/atrium` + `bin/web/` |
-| `@atrium/cli-darwin-x64` | `bin/atrium` + `bin/web/` |
-| `@atrium/cli-linux-x64` | `bin/atrium` + `bin/web/` |
-| `@atrium/cli-linux-arm64` | `bin/atrium` + `bin/web/` |
-| `@atrium/cli-windows-x64` | `bin/atrium.exe` + `bin/web/` |
+| `atrium-cli` | JS launcher (`bin/atrium.js`), `optionalDependencies` pinned to the exact version of each platform package |
+| `atrium-cli-darwin-arm64` | `bin/atrium` + `bin/web/` |
+| `atrium-cli-darwin-x64` | `bin/atrium` + `bin/web/` |
+| `atrium-cli-linux-x64` | `bin/atrium` + `bin/web/` |
+| `atrium-cli-linux-arm64` | `bin/atrium` + `bin/web/` |
+| `atrium-cli-windows-x64` | `bin/atrium.exe` + `bin/web/` |
 
 Each platform package declares `os`/`cpu` (`win32`/`x64` for Windows) and
 publishes with `publishConfig.access: "public"`. The launcher resolves
-`@atrium/cli-<os>-<arch>/package.json`, spawns its binary with inherited stdio
+`atrium-cli-<os>-<arch>/package.json`, spawns its binary with inherited stdio
 and forwarded arguments/signals, and prints a clear error when the platform is
 unsupported or the optional package is missing. Users therefore need Node (not
-Bun): `npm i -g @atrium/cli`, `bun add -g @atrium/cli`, `npx @atrium/cli init`,
-`bunx @atrium/cli init`.
+Bun): `npm i -g atrium-cli`, `bun add -g atrium-cli`, `npx atrium-cli init`,
+`bunx atrium-cli init`.
 
 The binary expects its web assets in `web/` next to the executable
 (`resolveWebDist` in `packages/server/src/http.ts`). Every artifact (archive,
@@ -151,7 +151,7 @@ pinned to an exact release commit SHA.
      repository.
    - Before each publish it checks `npm view <name>@<version>` and skips an
      already-published exact version, so retrying a partial publish resumes
-     safely. A failed platform publish stops the job so `@atrium/cli` is not
+     safely. A failed platform publish stops the job so `atrium-cli` is not
      published without its platform packages.
 6. **GitHub Release publish job** (`publish-release`, `contents: write`,
    protected `release` environment)
@@ -169,7 +169,7 @@ Do these before pushing `v0.1.0`:
 
 1. **Repository**: the default repo slug used by `install.sh` and
    `prepare-npm-packages.ts` when no `GITHUB_REPOSITORY` is set is
-   `yashghogre/atrium` (this checkout has no git remote). If the repository
+   `yashghogre/Atrium` (this checkout has no git remote). If the repository
    lives elsewhere, update `DEFAULT_REPO` in `scripts/lib/release-config.ts` and
    the `DEFAULT_REPO` in `install.sh`, or pass `--repo`/`ATRIUM_REPO`. The
    workflow always uses `${{ github.repository }}`, and `prepare-npm-packages.ts`
@@ -195,21 +195,19 @@ Do these before pushing `v0.1.0`:
    (the workflow requests its write permissions per job), and allow GitHub
    Actions to mint OIDC tokens where enabled by your org policy. No npm token
    secret is needed.
-7. **npm scope and trusted publishers**: the `@atrium` npm scope must exist and
-   be owned by the releasing account/organization (the unscoped `atrium` package
-   is already taken by a `0.0.0` placeholder, and npm scope ownership cannot be
-   checked from the registry). If the scope is unavailable, choose another
-   scope and update `LAUNCHER_PACKAGE`/`platformPackageName` in
+7. **npm packages and trusted publishers**: Atrium publishes six unscoped
+   packages: `atrium-cli`, `atrium-cli-darwin-arm64`, `atrium-cli-darwin-x64`,
+   `atrium-cli-linux-x64`, `atrium-cli-linux-arm64`, and
+   `atrium-cli-windows-x64`. If a package name is unavailable, update
+   `LAUNCHER_PACKAGE`/`platformPackageName` in
    `scripts/lib/release-config.ts`, the package lookup in
    `packages/cli/launcher/atrium.js`, and the names in docs. Then configure a
-   trusted publisher for each of `@atrium/cli`, `@atrium/cli-darwin-arm64`,
-   `@atrium/cli-darwin-x64`, `@atrium/cli-linux-x64`, `@atrium/cli-linux-arm64`,
-   and `@atrium/cli-windows-x64`:
+   trusted publisher for each package:
    - npm requires npm CLI ≥ 11.5.1 and Node ≥ 22.14.0 (Node 24 in the workflow).
    - On npmjs.com → package → Settings → Trusted publishing → GitHub Actions:
      owner/user, repository, workflow filename `release.yml`, environment
      `release`, and allow `npm publish`. Or run
-     `npm trust github @atrium/cli --file release.yml --repo OWNER/REPO --env release --allow-publish`
+     `npm trust github atrium-cli --file release.yml --repo yashghogre/Atrium --env release --allow-publish`
      (npm ≥ 11.15, 2FA required) once per package.
    - A new trusted publisher configuration expires if its first successful
      publish does not happen within 2 days, so configure it when you are ready
@@ -308,7 +306,7 @@ git push origin v0.1.0
      (or the `/releases/latest/download/install.sh` form for the latest release).
    - `gh attestation verify dist/release/atrium-v0.1.0-linux-x64.tar.gz --repo OWNER/REPO`
      and `sha256sum -c SHA256SUMS` on the downloaded assets.
-   - `npm view @atrium/cli@0.1.0 version dependencies optionalDependencies repository`.
+   - `npm view atrium-cli@0.1.0 version dependencies optionalDependencies repository`.
 
 ## Curl installer
 
@@ -353,7 +351,7 @@ any existing installation untouched. Windows uses npm or the `.zip` archive.
   public. Do not delete a published Release or publish the launcher while a
   platform package is missing.
 - **Bad release published**: npm unpublish is only allowed for a short window
-  (72 hours, no dependent packages); otherwise `npm deprecate @atrium/cli@0.1.0
+  (72 hours, no dependent packages); otherwise `npm deprecate atrium-cli@0.1.0
   "…"` and each platform package, and publish a patch (`v0.1.1`) from a new
   commit. Edit or mark the GitHub Release as a pre-release/draft as appropriate
   and tell users which version to install. Do not rewrite `main` history.

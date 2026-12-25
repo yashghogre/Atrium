@@ -5,9 +5,9 @@ export const TAG_RE = /^v\d+\.\d+\.\d+$/;
 export const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** Repository slug assumed when no git remote or GITHUB_REPOSITORY is available. */
-export const DEFAULT_REPO = "yashghogre/atrium";
+export const DEFAULT_REPO = "yashghogre/Atrium";
 
-export const LAUNCHER_PACKAGE = "@atrium/cli";
+export const LAUNCHER_PACKAGE = "atrium-cli";
 
 export interface PlatformSpec {
   /** Platform key used in archive names, e.g. "darwin-arm64". */
