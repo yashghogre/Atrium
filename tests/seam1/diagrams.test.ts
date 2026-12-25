@@ -375,7 +375,7 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
   expect(added.body.nodes[0]?.id).toBe("api");
 
   const invalidAdds: Array<[string, unknown]> = [
-    ["unsupported shape", { nodes: [{ shape: "cylinder", label: "DB" }] }],
+    ["unsupported shape", { nodes: [{ shape: "hexagon", label: "DB" }] }],
     ["unsafe id", { nodes: [{ id: "1bad", label: "Bad" }] }],
     ["reserved id", { nodes: [{ id: "end", label: "End" }] }],
     ["duplicate id", { nodes: [{ id: "api", label: "Again" }] }],

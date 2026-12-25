@@ -14,6 +14,7 @@ export * from "./gifDecoder";
 export * from "./gifPack";
 export * from "./gifs";
 export * from "./history";
+export * from "./icons";
 export * from "./mermaid";
 export * from "./migrations";
 export * from "./outline";

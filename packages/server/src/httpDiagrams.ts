@@ -6,12 +6,15 @@ import {
   createDiagram,
   deleteDiagramElements,
   diagramExists,
+  type DiagramDto,
   type GardenRecord,
   type GardenStore,
   getDiagram,
+  iconDataForNames,
   layoutDiagram,
   listGardens,
   openGardenStore,
+  setDiagramTheme,
   updateDiagramEdges,
   updateDiagramNodes,
 } from "@atrium/core";
@@ -45,6 +48,12 @@ function findGardenForDiagram(
     if (diagramExists(store.database, diagramRef)) return { store, garden };
   }
   return null;
+}
+
+function iconNamesForDiagram(diagram: DiagramDto): string[] {
+  return diagram.graph.nodes
+    .map((node) => node.icon)
+    .filter((icon): icon is string => typeof icon === "string");
 }
 
 function requireDiagramGarden(
@@ -88,10 +97,33 @@ export async function handleDiagramRoute(
         return jsonError(405, "method_not_allowed", "Only GET is supported.");
       }
       const diagramRef = decodePart(diagramMatch[1] as string);
-      const { store } = requireDiagramGarden(ctx, diagramRef);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
       const diagram = getDiagram(store.database, diagramRef);
       if (!diagram) throw new CardError("not_found", `Diagram ${diagramRef} was not found.`);
-      return json({ diagram });
+      return json({
+        diagram,
+        garden_id: garden.id,
+        icon_data: iconDataForNames(store.database, iconNamesForDiagram(diagram)),
+      });
+    }
+
+    const themeMatch = /^\/api\/diagrams\/([^/]+)\/theme$/.exec(pathname);
+    if (themeMatch) {
+      if (method !== "PATCH" && method !== "POST" && method !== "PUT") {
+        return jsonError(405, "method_not_allowed", "Use PATCH, POST or PUT.");
+      }
+      const diagramRef = decodePart(themeMatch[1] as string);
+      const { store, garden } = requireDiagramGarden(ctx, diagramRef);
+      const body = await readJsonObject(request);
+      const result = setDiagramTheme(store.database, diagramRef, body, actorFromRequest(request));
+      broadcastChange(ctx, garden.id, originFromRequest(request), result.event);
+      return json({
+        diagram: result.diagram,
+        theme: result.theme,
+        summary: result.summary,
+        rev: result.diagram.rev,
+        change_rev: result.change.rev,
+      });
     }
 
     const nodesMatch = /^\/api\/diagrams\/([^/]+)\/nodes$/.exec(pathname);

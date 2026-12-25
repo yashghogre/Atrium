@@ -27,6 +27,7 @@ import { handleControlRoute } from "./httpControls";
 import { handleDiagramRoute } from "./httpDiagrams";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
+import { handleIconRoute } from "./httpIcons";
 import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
 import { handleTemplateRoute } from "./httpTemplates";
@@ -307,6 +308,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (edgeResponse) return edgeResponse;
   const diagramResponse = await handleDiagramRoute(ctx, request, url);
   if (diagramResponse) return diagramResponse;
+  const iconResponse = await handleIconRoute(ctx, request, url);
+  if (iconResponse) return iconResponse;
   const gifResponse = await handleGifRoute(ctx, request, url);
   if (gifResponse) return gifResponse;
   const templateResponse = await handleTemplateRoute(ctx, request, url);

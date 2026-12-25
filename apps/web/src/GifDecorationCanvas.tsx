@@ -38,7 +38,7 @@ function roundRectPath(
 }
 
 function nodePath(ctx: CanvasRenderingContext2D, node: DiagramNode): void {
-  if (node.shape === "diamond") {
+  if (node.kind === "shape" && node.shape === "diamond") {
     const cx = node.x + node.w / 2;
     const cy = node.y + node.h / 2;
     ctx.beginPath();
@@ -49,7 +49,17 @@ function nodePath(ctx: CanvasRenderingContext2D, node: DiagramNode): void {
     ctx.closePath();
     return;
   }
-  const radius = node.shape === "pill" ? Math.min(node.h / 2, node.w / 2) : 8;
+  let radius = 8;
+  if (node.kind === "group") radius = 14;
+  else if (node.kind === "icon") radius = 12;
+  else if (node.kind === "legend") radius = 8;
+  else if (node.kind === "note") radius = 6;
+  else if (node.kind === "shape") {
+    if (node.shape === "pill") radius = Math.min(node.h / 2, node.w / 2);
+    else if (node.shape === "cylinder" || node.shape === "document") {
+      radius = Math.min(14, node.h * 0.22);
+    }
+  }
   roundRectPath(ctx, node.x, node.y, node.w, node.h, radius);
 }
 

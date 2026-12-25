@@ -227,6 +227,19 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: "custom_icons",
+    sql: `
+      CREATE TABLE custom_icons (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        svg TEXT NOT NULL,
+        view_box TEXT NOT NULL DEFAULT '0 0 24 24',
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

@@ -113,10 +113,12 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
     "delete_diagram_elements",
     "layout_diagram",
     "get_diagram",
+    "set_diagram_theme",
     "create_garden",
     "patch_board",
     "delete_nodes",
     "render_png",
+    "search_icons",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
