@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { listCards, parseCamera } from "./cards";
+import { listEdges } from "./edges";
 import { migrate } from "./migrations";
 import type { BoardDetail, BoardSummary, Space } from "./types";
 
@@ -120,6 +121,7 @@ export class GardenStore {
     return {
       board: { ...summary, garden_id: gardenId, temporary: summary.temp_until !== null },
       cards: listCards(this.db, boardId),
+      edges: listEdges(this.db, boardId),
       camera: parseCamera(cameraJson),
     };
   }

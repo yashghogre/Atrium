@@ -9,6 +9,7 @@ import {
   type CardKind,
   type CardPatch,
   DEFAULT_CAMERA,
+  type Edge,
   type Garden,
   type TemplateSummary,
 } from "./api";
@@ -26,7 +27,7 @@ export interface BoardPatch {
 
 interface CreateCardInput {
   kind: CardKind;
-  body: { text: string };
+  body: { text: string; target_board_id?: string | null };
   x: number;
   y: number;
   w: number;
@@ -41,6 +42,7 @@ interface AtriumState {
   boards: Board[];
   activeBoard: Board | null;
   cards: Card[];
+  edges: Edge[];
   camera: Camera;
   selectedCardId: string | null;
   cardError: string | null;
@@ -106,12 +108,6 @@ export const useAtrium = create<AtriumState>((set, get) => {
     return payload.boards;
   }
 
-  function replaceCard(updated: Card): void {
-    set((state) => ({
-      cards: state.cards.map((card) => (card.id === updated.id ? updated : card)),
-    }));
-  }
-
   function adjustCardCount(delta: number): void {
     set((state) => {
       const boardId = state.activeBoard?.id;
@@ -147,6 +143,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
       set({
         activeBoard: detail.board,
         cards: detail.cards,
+        edges: detail.edges ?? [],
         camera: detail.camera ?? get().camera,
       });
     } catch {
@@ -166,6 +163,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     const mapBoard = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
     let activeBoard: Board | null = null;
     let cards: Card[] = [];
+    let edges: Edge[] = [];
     let camera: Camera = DEFAULT_CAMERA;
     if (mapBoard) {
       const detail = await apiGet<BoardDetailResponse>(
@@ -174,6 +172,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
       );
       activeBoard = detail.board;
       cards = detail.cards ?? [];
+      edges = detail.edges ?? [];
       camera = detail.camera ?? DEFAULT_CAMERA;
     }
     set({
@@ -182,6 +181,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
       boards,
       activeBoard,
       cards,
+      edges,
       camera,
       selectedCardId: null,
       cardError: null,
@@ -200,6 +200,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
     boards: [],
     activeBoard: null,
     cards: [],
+    edges: [],
     camera: DEFAULT_CAMERA,
     selectedCardId: null,
     cardError: null,
@@ -266,6 +267,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
         set((state) => ({
           activeBoard: detail.board,
           cards: detail.cards ?? [],
+          edges: detail.edges ?? [],
           camera: detail.camera ?? DEFAULT_CAMERA,
           selectedCardId: null,
           cardError: null,
@@ -296,6 +298,7 @@ export const useAtrium = create<AtriumState>((set, get) => {
           boards,
           activeBoard: created.board,
           cards: created.cards,
+          edges: [],
           camera: DEFAULT_CAMERA,
           selectedCardId: null,
           cardError: null,
@@ -368,12 +371,15 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const card = cards.find((item) => item.id === cardId);
       if (!token || !card) return false;
       try {
-        const payload = await apiRequest<{ card: Card }>(
+        const payload = await apiRequest<{ card: Card; cards?: Card[] }>(
           token,
           `/api/cards/${encodeURIComponent(cardId)}`,
           { method: "PATCH", body: { patch, expected_rev: card.rev } },
         );
-        replaceCard(payload.card);
+        const changed = payload.cards ?? [payload.card];
+        set((state) => ({
+          cards: state.cards.map((item) => changed.find((update) => update.id === item.id) ?? item),
+        }));
         set({ cardError: null });
         return true;
       } catch (error) {
@@ -398,7 +404,10 @@ export const useAtrium = create<AtriumState>((set, get) => {
           { method: "DELETE" },
         );
         set((state) => ({
-          cards: state.cards.filter((item) => item.id !== cardId),
+          cards: state.cards
+            .filter((item) => item.id !== cardId)
+            .map((item) => (item.parent_id === cardId ? { ...item, parent_id: null } : item)),
+          edges: state.edges.filter((edge) => edge.from_id !== cardId && edge.to_id !== cardId),
           selectedCardId: state.selectedCardId === cardId ? null : state.selectedCardId,
           cardError: null,
         }));

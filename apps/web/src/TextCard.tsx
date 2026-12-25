@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card } from "./api";
 import { kindMeta } from "./cardKinds";
+import { findFrameForCard } from "./frameGeometry";
 import { useAtrium } from "./store";
 
 function clamp(value: number, min: number, max: number): number {
@@ -157,9 +158,17 @@ export function TextCard({ card }: { card: Card }) {
     const onUp = () => {
       cleanup();
       if (moved) {
-        const latest = useAtrium.getState().cards.find((item) => item.id === card.id);
+        const state = useAtrium.getState();
+        const latest = state.cards.find((item) => item.id === card.id);
         if (latest) {
-          void useAtrium.getState().saveCardPatch(card.id, { x: latest.x, y: latest.y });
+          const frameId = findFrameForCard(state.cards, latest);
+          const patch = { x: latest.x, y: latest.y } as {
+            x: number;
+            y: number;
+            parent_id?: string | null;
+          };
+          if ((latest.parent_id ?? null) !== frameId) patch.parent_id = frameId;
+          void useAtrium.getState().saveCardPatch(card.id, patch);
         }
       } else if (wasSelected && !wasEditing) {
         beginEdit();
@@ -270,7 +279,7 @@ export function TextCard({ card }: { card: Card }) {
         width: card.w,
         height: card.h,
         transform: `rotate(${card.rot}deg)`,
-        zIndex: selected ? 10000 : card.z,
+        zIndex: selected ? 10000 : card.z + 2,
       }}
       aria-label={`${meta.label} card${card.body.text ? `: ${card.body.text}` : ""}`}
       data-card-id={card.id}

@@ -16,6 +16,7 @@ import {
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
 import { handleCardRoute } from "./httpCards";
+import { handleEdgeRoute } from "./httpEdges";
 
 export interface WsData {
   client: string;
@@ -203,6 +204,7 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
             garden,
             board: detail.board,
             cards: detail.cards,
+            edges: detail.edges,
             camera: detail.camera,
           });
         }
@@ -235,6 +237,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   }
   const cardResponse = await handleCardRoute(ctx, request, url);
   if (cardResponse) return cardResponse;
+  const edgeResponse = await handleEdgeRoute(ctx, request, url);
+  if (edgeResponse) return edgeResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

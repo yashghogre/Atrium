@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { registerCardTools } from "./mcpCards";
+import { registerEdgeTools } from "./mcpEdges";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
@@ -348,6 +349,11 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   );
 
   registerCardTools(server, {
+    resolveGarden: resolveGardenForCall,
+    connectDaemon,
+    request: apiRequest,
+  });
+  registerEdgeTools(server, {
     resolveGarden: resolveGardenForCall,
     connectDaemon,
     request: apiRequest,

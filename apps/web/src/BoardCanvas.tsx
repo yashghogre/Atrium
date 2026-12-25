@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { Camera, CardKind } from "./api";
+import type { Board, Camera, CardKind } from "./api";
+import { BoardEdges } from "./BoardEdges";
 import { CARD_KINDS, kindMeta } from "./cardKinds";
+import { FrameCard } from "./FrameCard";
+import { PortalCard } from "./PortalCard";
 import { useAtrium } from "./store";
 import { TextCard } from "./TextCard";
 
@@ -26,11 +29,16 @@ function roundCamera(camera: Camera): Camera {
 export function BoardCanvas() {
   const activeBoard = useAtrium((state) => state.activeBoard);
   const cards = useAtrium((state) => state.cards);
+  const edges = useAtrium((state) => state.edges);
+  const boards = useAtrium((state) => state.boards);
   const camera = useAtrium((state) => state.camera);
   const cardError = useAtrium((state) => state.cardError);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
+  const [portalPickerOpen, setPortalPickerOpen] = useState(false);
+  const portalPickerRef = useRef(false);
+  portalPickerRef.current = portalPickerOpen;
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
@@ -141,11 +149,14 @@ export function BoardCanvas() {
       if (typing) return;
       if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
+        setPortalPickerOpen(false);
         setMenuOpen(true);
         return;
       }
       if (event.key === "Escape") {
-        if (menuOpenRef.current) {
+        if (portalPickerRef.current) {
+          setPortalPickerOpen(false);
+        } else if (menuOpenRef.current) {
           setMenuOpen(false);
         } else {
           useAtrium.getState().selectCard(null);
@@ -175,6 +186,7 @@ export function BoardCanvas() {
       return;
     }
     if (menuOpenRef.current) setMenuOpen(false);
+    if (portalPickerRef.current) setPortalPickerOpen(false);
     if (event.button === 0) useAtrium.getState().selectCard(null);
     const start = { x: event.clientX, y: event.clientY, camera: cameraRef.current };
     let moved = false;
@@ -200,32 +212,36 @@ export function BoardCanvas() {
     window.addEventListener("pointercancel", onUp);
   }
 
-  function createAtViewport(kind: CardKind): void {
-    const board = useAtrium.getState().activeBoard;
-    if (!board) return;
-    const meta = kindMeta(kind);
+  function placeAtViewport(width: number, height: number): { x: number; y: number } {
     const rect = canvasRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? window.innerWidth;
-    const height = rect?.height ?? window.innerHeight;
+    const viewWidth = rect?.width ?? window.innerWidth;
+    const viewHeight = rect?.height ?? window.innerHeight;
     const cam = cameraRef.current;
-    const centerX = (width / 2 - cam.x) / cam.z;
-    const centerY = (height / 2 - cam.y) / cam.z;
+    const centerX = (viewWidth / 2 - cam.x) / cam.z;
+    const centerY = (viewHeight / 2 - cam.y) / cam.z;
     const existing = useAtrium.getState().cards;
-    const x = Math.round(centerX - meta.defaultW / 2);
-    let y = Math.round(centerY - meta.defaultH / 2);
+    const x = Math.round(centerX - width / 2);
+    let y = Math.round(centerY - height / 2);
     // Never drop a new card on top of an existing one: stack below the card it would cover.
     for (let attempt = 0; attempt < 24; attempt += 1) {
       const hit = existing.find(
         (card) =>
           x < card.x + card.w + 16 &&
-          x + meta.defaultW + 16 > card.x &&
+          x + width + 16 > card.x &&
           y < card.y + card.h + 16 &&
-          y + meta.defaultH + 16 > card.y,
+          y + height + 16 > card.y,
       );
       if (!hit) break;
       y = Math.round(hit.y + hit.h + 24);
     }
+    return { x, y };
+  }
+
+  function createAtViewport(kind: CardKind): void {
+    const meta = kindMeta(kind);
+    const { x, y } = placeAtViewport(meta.defaultW, meta.defaultH);
     setMenuOpen(false);
+    setPortalPickerOpen(false);
     void useAtrium.getState().createCard({
       kind,
       body: { text: meta.defaultText },
@@ -236,9 +252,32 @@ export function BoardCanvas() {
     });
   }
 
+  function createPortalAtViewport(target: Board): void {
+    const meta = kindMeta("portal");
+    const { x, y } = placeAtViewport(meta.defaultW, meta.defaultH);
+    setMenuOpen(false);
+    setPortalPickerOpen(false);
+    void useAtrium.getState().createCard({
+      kind: "portal",
+      body: { text: target.title, target_board_id: target.id },
+      x,
+      y,
+      w: meta.defaultW,
+      h: meta.defaultH,
+    });
+  }
+
+  function openPortalPicker(): void {
+    setMenuOpen(false);
+    setPortalPickerOpen(true);
+  }
+
   if (!activeBoard) return null;
 
   const zoomPercent = `${Math.round(camera.z * 100)}%`;
+  const frames = cards.filter((card) => card.kind === "frame");
+  const otherCards = cards.filter((card) => card.kind !== "frame");
+  const portalTargets = boards.filter((board) => board.id !== activeBoard.id);
 
   return (
     <div className="canvas" ref={canvasRef} onPointerDown={onCanvasPointerDown}>
@@ -252,9 +291,17 @@ export function BoardCanvas() {
         className="world"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}
       >
-        {cards.map((card) => (
-          <TextCard key={card.id} card={card} />
+        {frames.map((card) => (
+          <FrameCard key={card.id} card={card} />
         ))}
+        <BoardEdges cards={cards} edges={edges} />
+        {otherCards.map((card) =>
+          card.kind === "portal" ? (
+            <PortalCard key={card.id} card={card} />
+          ) : (
+            <TextCard key={card.id} card={card} />
+          ),
+        )}
       </div>
 
       {cardError ? (
@@ -269,7 +316,10 @@ export function BoardCanvas() {
           className="dockBtn"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            setPortalPickerOpen(false);
+            setMenuOpen((open) => !open);
+          }}
         >
           <span aria-hidden="true">+</span> Insert card
         </button>
@@ -284,7 +334,9 @@ export function BoardCanvas() {
               role="menuitem"
               className="insertItem"
               aria-label={meta.label}
-              onClick={() => createAtViewport(meta.kind)}
+              onClick={() =>
+                meta.kind === "portal" ? openPortalPicker() : createAtViewport(meta.kind)
+              }
             >
               <span className="insertName">{meta.label}</span>
               <span className="insertHint" aria-hidden="true">
@@ -292,6 +344,31 @@ export function BoardCanvas() {
               </span>
             </button>
           ))}
+        </div>
+      ) : null}
+
+      {portalPickerOpen ? (
+        <div className="portalPicker" role="menu" aria-label="Choose portal target">
+          <div className="tplHead">Portal · pick a board</div>
+          {portalTargets.map((board) => (
+            <button
+              key={board.id}
+              type="button"
+              role="menuitem"
+              className="portalTarget"
+              aria-label={board.title}
+              onClick={() => createPortalAtViewport(board)}
+            >
+              <b>{board.title}</b>
+              <span>
+                {board.space}
+                {board.status === "archived" ? " · archived" : ""}
+              </span>
+            </button>
+          ))}
+          {portalTargets.length === 0 ? (
+            <p className="portalEmpty">Create another board first.</p>
+          ) : null}
         </div>
       ) : null}
 

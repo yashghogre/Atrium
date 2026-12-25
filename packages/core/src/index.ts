@@ -1,6 +1,7 @@
 export * from "./boards";
 export * from "./cards";
 export * from "./clock";
+export * from "./edges";
 export * from "./migrations";
 export * from "./paths";
 export * from "./registry";

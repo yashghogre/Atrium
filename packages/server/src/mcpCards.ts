@@ -41,7 +41,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Get card",
       description:
-        "Read one Card by id: kind, text body, position, size, rotation, style, tags, status and revision. Uses the Garden for the current project folder unless garden_id is given.",
+        "Read one Card by id: kind, text body, position, size, rotation, style, tags, status, Frame parent, Portal target, revision, outgoing edges, incoming backlinks and neighbouring Cards. Uses the Garden for the current project folder unless garden_id is given.",
       inputSchema: {
         garden_id: z
           .string()
@@ -55,12 +55,18 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ card: CardDto }>(
-          runtime,
-          "GET",
-          `/api/cards/${encodeURIComponent(id)}`,
-        );
-        return payload.card;
+        const payload = await deps.request<{
+          card: CardDto;
+          edges: unknown[];
+          backlinks: unknown[];
+          neighbours: unknown[];
+        }>(runtime, "GET", `/api/cards/${encodeURIComponent(id)}`);
+        return {
+          ...payload.card,
+          edges: payload.edges,
+          backlinks: payload.backlinks,
+          neighbours: payload.neighbours,
+        };
       }),
   );
 
@@ -69,7 +75,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Create cards",
       description:
-        "Create one or more text Cards on a Board. Each node takes { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }. Kinds: sticky, note, question, decision, source, link, heading, code, table.",
+        "Create one or more Cards on a Board. Each node takes { kind, body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, parent_id? }. Kinds: sticky, note, question, decision, source, link, heading, code, table, frame, portal. Portals need body.target_board_id pointing at another Board; parent_id attaches a Card to a Frame on the same Board.",
       inputSchema: {
         garden_id: z
           .string()
@@ -79,7 +85,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
         nodes: z
           .unknown()
           .describe(
-            "Array of Cards to create: { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }.",
+            "Array of Cards to create: { kind, body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, parent_id? }.",
           ),
       },
       annotations: { readOnlyHint: false },
@@ -103,7 +109,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        "Update one or more Cards. Each update takes { id, patch: { body?: { text }, x?, y?, w?, h?, rot?, style? }, expected_rev? }. Rejects stale revisions.",
+        "Update one or more Cards. Each update takes { id, patch: { body?: { text, target_board_id? }, x?, y?, w?, h?, rot?, style?, parent_id? }, expected_rev? }. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Rejects stale revisions.",
       inputSchema: {
         garden_id: z
           .string()

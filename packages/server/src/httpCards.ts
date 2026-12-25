@@ -8,6 +8,7 @@ import {
   type GardenRecord,
   type GardenStore,
   getCard,
+  getCardGraph,
   listCards,
   listGardens,
   openGardenStore,
@@ -27,7 +28,7 @@ function jsonError(status: number, code: string, message: string): Response {
   return json({ error: { code, message } }, status);
 }
 
-function decodePart(value: string): string {
+export function decodePart(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -46,7 +47,7 @@ function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore |
   return store;
 }
 
-function registeredStores(ctx: DaemonContext): GardenStore[] {
+export function registeredStores(ctx: DaemonContext): GardenStore[] {
   const stores: GardenStore[] = [];
   for (const garden of listGardens()) {
     const store = storeForGarden(ctx, garden);
@@ -55,7 +56,7 @@ function registeredStores(ctx: DaemonContext): GardenStore[] {
   return stores;
 }
 
-function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenStore | null {
+export function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenStore | null {
   for (const store of registeredStores(ctx)) {
     if (boardExists(store.database, boardId)) return store;
   }
@@ -69,7 +70,7 @@ function findStoreForCard(ctx: DaemonContext, cardId: string): GardenStore | nul
   return null;
 }
 
-async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
     parsed = await request.json();
@@ -82,7 +83,7 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   return parsed as Record<string, unknown>;
 }
 
-function cardErrorResponse(error: unknown): Response | null {
+export function cardErrorResponse(error: unknown): Response | null {
   if (!(error instanceof CardError)) return null;
   const status = error.code === "invalid" ? 400 : error.code === "not_found" ? 404 : 409;
   return jsonError(status, error.code, error.message);
@@ -150,9 +151,14 @@ export async function handleCardRoute(
       const cardId = decodePart(cardMatch[1] as string);
       if (method === "GET") {
         const store = findStoreForCard(ctx, cardId);
-        const card = store ? getCard(store.database, cardId) : null;
-        if (!card) throw new CardError("not_found", `Card ${cardId} was not found.`);
-        return json({ card });
+        const detail = store ? getCardGraph(store.database, cardId) : null;
+        if (!detail) throw new CardError("not_found", `Card ${cardId} was not found.`);
+        return json({
+          card: detail.card,
+          edges: detail.edges,
+          backlinks: detail.backlinks,
+          neighbours: detail.neighbours,
+        });
       }
       if (method === "PATCH") {
         const body = await readJsonObject(request);
@@ -161,7 +167,7 @@ export async function handleCardRoute(
         const cards = updateCards(store.database, [
           { id: cardId, patch: body.patch, expected_rev: body.expected_rev },
         ]);
-        return json({ card: cards[0] as CardDto });
+        return json({ card: cards[0] as CardDto, cards });
       }
       if (method === "DELETE") {
         const rawExpected = url.searchParams.get("expected_rev");

@@ -24,10 +24,26 @@ export interface Board {
 }
 
 export type CardKind =
-  "sticky" | "note" | "question" | "decision" | "source" | "link" | "heading" | "code" | "table";
+  | "sticky"
+  | "note"
+  | "question"
+  | "decision"
+  | "source"
+  | "link"
+  | "heading"
+  | "code"
+  | "table"
+  | "frame"
+  | "portal";
 
 export interface CardBody {
   text: string;
+  target_board_id?: string | null;
+}
+
+export interface CardBodyPatch {
+  text?: string;
+  target_board_id?: string | null;
 }
 
 export interface Card {
@@ -53,13 +69,30 @@ export interface Card {
 }
 
 export interface CardPatch {
-  body?: CardBody;
+  body?: CardBodyPatch;
   x?: number;
   y?: number;
   w?: number;
   h?: number;
   rot?: number;
   style?: Record<string, unknown>;
+  parent_id?: string | null;
+}
+
+export interface EdgeStyle {
+  line: "solid" | "dashed";
+  arrow: "forward" | "back" | "both" | "none";
+}
+
+export interface Edge {
+  id: string;
+  board_id: string;
+  from_id: string;
+  to_id: string;
+  label: string | null;
+  style: EdgeStyle;
+  meta: Record<string, unknown>;
+  rev: number;
 }
 
 export interface Camera {
@@ -73,6 +106,7 @@ export const DEFAULT_CAMERA: Camera = { x: 0, y: 0, z: 1 };
 export interface BoardDetailResponse {
   board: Board;
   cards: Card[];
+  edges?: Edge[];
   camera: Camera;
 }
 

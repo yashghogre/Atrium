@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { listCards, parseCamera } from "./cards";
 import { nowMs } from "./clock";
+import { listEdges } from "./edges";
 import { type GardenStore, withImmediateTransaction } from "./store";
 import { type BuiltinTemplate, getBuiltinTemplate } from "./templates";
 import type { BoardDetail, BoardSummary, BoardType, Space } from "./types";
@@ -171,6 +172,7 @@ export function getBoard(
   return {
     board: toSummary(gardenId, row),
     cards: listCards(db, boardId),
+    edges: listEdges(db, boardId),
     camera: parseCamera(row.camera_json),
   };
 }

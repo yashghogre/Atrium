@@ -3,6 +3,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import {
   callCreateBoard,
+  callCreateEdges,
+  callDeleteEdges,
   callListBoards,
   callTool,
   callUpdateBoard,
@@ -91,6 +93,8 @@ test("atrium mcp exposes board management and text card tools with read/write an
     "get_node",
     "create_nodes",
     "update_nodes",
+    "create_edges",
+    "delete_edges",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -515,4 +519,181 @@ test("create_nodes, update_nodes and get_node share text card content, geometry 
   });
   expect(missingUpdate.isError).toBe(true);
   expect(missingUpdate.error?.code).toBe("not_found");
+});
+
+test("create_edges and delete_edges persist labelled edges and return structured errors", async () => {
+  const garden = ws.initGarden("alpha");
+  session = await connectMcp(ws, { cwd: garden.dir });
+  const tools = await session.client.listTools();
+  const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
+  expect(byName.get("create_edges")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("delete_edges")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("delete_edges")?.annotations?.destructiveHint).toBe(true);
+  expect(byName.get("create_edges")?.inputSchema.required ?? []).toContain("board_id");
+  expect(byName.get("create_edges")?.inputSchema.required ?? []).toContain("edges");
+  expect(byName.get("delete_edges")?.inputSchema.required ?? []).toContain("ids");
+
+  const boards = await callListBoards(session);
+  const map = boards.result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const createdCards = await callTool<{ ok: boolean; cards: CardResult[] }>(
+    session,
+    "create_nodes",
+    {
+      board_id: map.id,
+      nodes: [
+        { kind: "sticky", body: { text: "Alpha" } },
+        { kind: "note", body: { text: "Beta" } },
+      ],
+    },
+  );
+  const a = createdCards.result?.cards[0];
+  const b = createdCards.result?.cards[1];
+  if (!a || !b) throw new Error("Expected two cards");
+
+  const created = await callCreateEdges(session, {
+    board_id: map.id,
+    edges: [
+      {
+        from_id: a.id,
+        to_id: b.id,
+        label: "supports",
+        style: { line: "dashed", arrow: "forward" },
+      },
+    ],
+  });
+  expect(created.isError).toBe(false);
+  expect(created.result?.ok).toBe(true);
+  expect(created.result?.ids).toHaveLength(1);
+  const edge = created.result?.edges[0];
+  if (!edge) throw new Error("Expected created edge");
+  expect(edge).toMatchObject({
+    id: created.result?.ids[0],
+    board_id: map.id,
+    from_id: a.id,
+    to_id: b.id,
+    label: "supports",
+    style: { line: "dashed", arrow: "forward" },
+    rev: 1,
+  });
+
+  const readA = await callTool<{
+    id: string;
+    edges: Array<{ id: string }>;
+    backlinks: unknown[];
+    neighbours: Array<{ id: string }>;
+  }>(session, "get_node", { id: a.id });
+  expect(readA.isError).toBe(false);
+  expect(readA.result?.edges.map((item) => item.id)).toEqual([edge.id]);
+  expect(readA.result?.backlinks).toEqual([]);
+  expect(readA.result?.neighbours.map((card) => card.id)).toEqual([b.id]);
+  const readB = await callTool<{
+    edges: unknown[];
+    backlinks: Array<{ id: string }>;
+    neighbours: Array<{ id: string }>;
+  }>(session, "get_node", { id: b.id });
+  expect(readB.result?.edges).toEqual([]);
+  expect(readB.result?.backlinks.map((item) => item.id)).toEqual([edge.id]);
+  expect(readB.result?.neighbours.map((card) => card.id)).toEqual([a.id]);
+
+  const plan = await callCreateBoard(session, { type: "plan", space: "work", title: "Other" });
+  const planBoard = plan.result?.board;
+  if (!planBoard) throw new Error("Expected plan board");
+  const planCard = await callTool<{ cards: CardResult[] }>(session, "create_nodes", {
+    board_id: planBoard.id,
+    nodes: [{ kind: "sticky", body: { text: "Elsewhere" } }],
+  });
+  const crossCard = planCard.result?.cards[0];
+  if (!crossCard) throw new Error("Expected cross-board card");
+
+  const selfEdge = await callCreateEdges(session, {
+    board_id: map.id,
+    edges: [{ from_id: a.id, to_id: a.id }],
+  });
+  expect(selfEdge.isError).toBe(true);
+  expect(selfEdge.error?.code).toBe("invalid");
+  const missingEndpoint = await callCreateEdges(session, {
+    board_id: map.id,
+    edges: [{ from_id: a.id, to_id: "missing-card" }],
+  });
+  expect(missingEndpoint.isError).toBe(true);
+  expect(missingEndpoint.error?.code).toBe("not_found");
+  const crossBoard = await callCreateEdges(session, {
+    board_id: map.id,
+    edges: [{ from_id: a.id, to_id: crossCard.id }],
+  });
+  expect(crossBoard.isError).toBe(true);
+  expect(crossBoard.error?.code).toBe("invalid");
+  const missingBoard = await callCreateEdges(session, {
+    board_id: "missing-board",
+    edges: [{ from_id: a.id, to_id: b.id }],
+  });
+  expect(missingBoard.isError).toBe(true);
+  expect(missingBoard.error?.code).toBe("not_found");
+
+  const missingDelete = await callDeleteEdges(session, { ids: ["missing-edge"] });
+  expect(missingDelete.isError).toBe(true);
+  expect(missingDelete.error?.code).toBe("not_found");
+
+  const deleted = await callDeleteEdges(session, { ids: [edge.id] });
+  expect(deleted.isError).toBe(false);
+  expect(deleted.result).toEqual({ ok: true, ids: [edge.id] });
+  const afterDelete = await callTool<{ edges: unknown[] }>(session, "get_node", { id: a.id });
+  expect(afterDelete.result?.edges).toEqual([]);
+});
+
+test("create_nodes and update_nodes carry Frame membership and Portal targets through MCP", async () => {
+  const garden = ws.initGarden("alpha");
+  session = await connectMcp(ws, { cwd: garden.dir });
+  const boards = await callListBoards(session);
+  const map = boards.result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const plan = await callCreateBoard(session, { type: "plan", space: "work", title: "Target" });
+  const target = plan.result?.board;
+  if (!target) throw new Error("Expected target board");
+
+  const created = await callTool<{ cards: CardResult[] }>(session, "create_nodes", {
+    board_id: map.id,
+    nodes: [
+      { kind: "frame", body: { text: "Group" } },
+      { kind: "portal", body: { text: "Open target", target_board_id: target.id } },
+      { kind: "sticky", body: { text: "Member" } },
+    ],
+  });
+  expect(created.isError).toBe(false);
+  const frame = created.result?.cards[0];
+  const portal = created.result?.cards[1];
+  const sticky = created.result?.cards[2];
+  if (!frame || !portal || !sticky) throw new Error("Expected created cards");
+  expect(frame.kind).toBe("frame");
+  expect(portal).toMatchObject({
+    kind: "portal",
+    body: { text: "Open target", target_board_id: target.id },
+  });
+
+  const joined = await callTool<{ cards: CardResult[] }>(session, "update_nodes", {
+    nodes: [{ id: sticky.id, patch: { parent_id: frame.id } }],
+  });
+  expect(joined.isError).toBe(false);
+  const read = await callTool<CardResult & { parent_id: string | null }>(session, "get_node", {
+    id: sticky.id,
+  });
+  expect(read.result?.parent_id).toBe(frame.id);
+
+  const left = await callTool<{ cards: CardResult[] }>(session, "update_nodes", {
+    nodes: [{ id: sticky.id, patch: { parent_id: null }, expected_rev: 2 }],
+  });
+  expect(left.isError).toBe(false);
+  const reread = await callTool<CardResult & { parent_id: string | null }>(session, "get_node", {
+    id: sticky.id,
+  });
+  expect(reread.result?.parent_id).toBeNull();
+
+  const badNest = await callTool(session, "create_nodes", {
+    board_id: map.id,
+    nodes: [{ kind: "frame", body: { text: "Nested" }, parent_id: frame.id }],
+  });
+  expect(badNest.isError).toBe(true);
+  expect(badNest.error?.code).toBe("invalid");
 });
