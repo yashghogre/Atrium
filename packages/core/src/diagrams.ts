@@ -30,7 +30,11 @@ import { resolveIconReference } from "./icons";
 import { generateMermaid } from "./mermaid";
 
 export const NATIVE_DIAGRAM_TYPES = ["flowchart", "architecture", "freeform"] as const;
-export type DiagramType = (typeof NATIVE_DIAGRAM_TYPES)[number];
+export type NativeDiagramType = (typeof NATIVE_DIAGRAM_TYPES)[number];
+/** Mermaid import/render-only types: no native graph editing, source persisted as Mermaid. */
+export const READ_ONLY_DIAGRAM_TYPES = ["sequence", "er", "bpmn", "class"] as const;
+export type ReadOnlyDiagramType = (typeof READ_ONLY_DIAGRAM_TYPES)[number];
+export type DiagramType = NativeDiagramType | ReadOnlyDiagramType;
 
 export const NODE_SHAPES = ["box", "diamond", "pill", "cylinder", "document", "cloud"] as const;
 export type NodeShape = (typeof NODE_SHAPES)[number];
@@ -113,6 +117,8 @@ export interface DiagramDto {
   diagram_type: DiagramType;
   title: string;
   rev: number;
+  /** True for Mermaid import/render-only types (sequence, er, bpmn, class). */
+  read_only: boolean;
   graph: DiagramGraph;
   mermaid: string;
   source_text: string;
@@ -122,7 +128,7 @@ export interface DiagramDto {
   layout: { mode: "manual" };
 }
 
-interface DiagramRow {
+export interface DiagramRow {
   id: string;
   node_id: string;
   diagram_type: string;
@@ -166,7 +172,7 @@ export function isNodeShape(value: string): value is NodeShape {
   return (NODE_SHAPES as readonly string[]).includes(value);
 }
 
-function isNativeDiagramType(value: string): value is DiagramType {
+export function isNativeDiagramType(value: string): value is NativeDiagramType {
   return (NATIVE_DIAGRAM_TYPES as readonly string[]).includes(value);
 }
 
@@ -664,9 +670,10 @@ function toDiagramDto(db: Database, row: DiagramRow): DiagramDto | null {
   const card = cardInfoFor(db, row.node_id);
   if (!card) return null;
   const body = parseJsonObject(card.body_json);
-  const graph = parseStoredGraph(row.graph_json);
+  const readOnly = !isNativeDiagramType(row.diagram_type);
+  const graph = readOnly ? { nodes: [], edges: [] } : parseStoredGraph(row.graph_json);
   const theme = parseStoredTheme(row.theme_json);
-  const mermaid = generateMermaid(graph, theme);
+  const source = readOnly ? row.source_text : generateMermaid(graph, theme);
   return {
     id: row.id,
     card_id: row.node_id,
@@ -674,11 +681,12 @@ function toDiagramDto(db: Database, row: DiagramRow): DiagramDto | null {
     diagram_type: row.diagram_type as DiagramType,
     title: typeof body.text === "string" ? body.text : "",
     rev: row.rev,
+    read_only: readOnly,
     graph,
-    mermaid,
-    source_text: mermaid,
+    mermaid: source,
+    source_text: source,
     source_lang: row.source_lang,
-    source_hash: hashSource(mermaid),
+    source_hash: hashSource(source),
     theme,
     layout: { mode: "manual" },
   };
@@ -691,11 +699,14 @@ export function getDiagram(db: Database, diagramId: string): DiagramDto | null {
   return toDiagramDto(db, row);
 }
 
-function loadNativeRow(db: Database, diagramId: string): DiagramRow {
+export function loadNativeRow(db: Database, diagramId: string): DiagramRow {
   const row = selectDiagramRow(db, diagramId);
   if (!row) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
   if (!isNativeDiagramType(row.diagram_type)) {
-    throw new CardError("invalid", `Diagram type "${row.diagram_type}" is not supported natively.`);
+    throw new CardError(
+      "invalid",
+      `Diagram type "${row.diagram_type}" is read-only (Mermaid import/render only) and cannot be edited natively.`,
+    );
   }
   return row;
 }
@@ -732,7 +743,7 @@ function autoPlace(graph: DiagramGraph, w: number): { x: number; y: number } {
   };
 }
 
-function persistGraph(
+export function persistGraph(
   db: Database,
   row: DiagramRow,
   graph: DiagramGraph,
@@ -862,7 +873,7 @@ function parseEdgeStyleInput(
   return { line, override };
 }
 
-function validateNodeContent(db: Database, node: DiagramNode): void {
+export function validateNodeContent(db: Database, node: DiagramNode): void {
   if (node.kind === "shape") {
     if (node.shape === undefined || !isNodeShape(node.shape)) {
       node.shape = "box";
@@ -958,7 +969,7 @@ function nodeLabelForErrors(node: DiagramNode): string {
   return node.label ? `"${node.label}"` : node.id;
 }
 
-function validateParentLink(graph: DiagramGraph, node: DiagramNode): void {
+export function validateParentLink(graph: DiagramGraph, node: DiagramNode): void {
   if (node.parentId === undefined) return;
   if (node.parentId === node.id) {
     throw new CardError("invalid", `Node ${node.id} cannot be its own parent.`);

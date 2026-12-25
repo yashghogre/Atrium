@@ -49,6 +49,13 @@ function legendText(node: DiagramNode): string {
   return label || body;
 }
 
+/** The label Mermaid renders for a node, including the composed note/legend text. */
+export function projectedNodeLabel(node: DiagramNode): string {
+  if (node.kind === "legend") return legendText(node);
+  if (node.kind === "note") return noteText(node);
+  return node.label;
+}
+
 function standaloneDeclaration(node: DiagramNode): string {
   const label = `"${mermaidLabel(node.label)}"`;
   if (node.kind === "icon") {

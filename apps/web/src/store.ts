@@ -100,6 +100,12 @@ interface AtriumState {
   selectCard: (cardId: string | null) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
   createDiagramCard: (input: { title?: string; x: number; y: number }) => Promise<Card | null>;
+  importMermaidCard: (input: {
+    source: string;
+    title?: string;
+    x: number;
+    y: number;
+  }) => Promise<{ ok: true; card: Card } | { ok: false; error: string }>;
   createMediaFromFile: (file: File, x: number, y: number) => Promise<Card | null>;
   saveVoiceCard: (blob: Blob, durationMs: number, x: number, y: number) => Promise<Card | null>;
   patchCardLocal: (
@@ -824,6 +830,30 @@ export const useAtrium = create<AtriumState>((set, get) => {
       } catch (error) {
         reportCardError(`Couldn't create the diagram: ${errorMessage(error)}`);
         return null;
+      }
+    },
+
+    importMermaidCard: async ({ source, title, x, y }) => {
+      const { token, activeBoard } = get();
+      if (!token || !activeBoard) return { ok: false, error: "No active Board." };
+      try {
+        const payload = await apiRequest<{ card: Card; diagram: DiagramDto }>(
+          token,
+          `/api/boards/${encodeURIComponent(activeBoard.id)}/diagrams/import`,
+          {
+            method: "POST",
+            body: { source, title: title?.trim() || undefined, x, y },
+          },
+        );
+        set((state) => ({
+          cards: [...state.cards, payload.card],
+          selectedCardId: payload.card.id,
+          cardError: null,
+        }));
+        adjustCardCount(1);
+        return { ok: true, card: payload.card };
+      } catch (error) {
+        return { ok: false, error: errorMessage(error) };
       }
     },
 

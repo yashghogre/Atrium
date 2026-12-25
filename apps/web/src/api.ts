@@ -38,7 +38,9 @@ export interface ChartData {
   rows: ChartRow[];
 }
 
-export type DiagramType = "flowchart" | "architecture" | "freeform";
+export type NativeDiagramType = "flowchart" | "architecture" | "freeform";
+export type ReadOnlyDiagramType = "sequence" | "er" | "bpmn" | "class";
+export type DiagramType = NativeDiagramType | ReadOnlyDiagramType;
 export type NodeShape = "box" | "diamond" | "pill" | "cylinder" | "document" | "cloud";
 export type DiagramNodeKind = "shape" | "icon" | "group" | "legend" | "note";
 export type DiagramEdgeLine = "solid" | "dashed";
@@ -97,6 +99,7 @@ export interface DiagramDto {
   diagram_type: DiagramType;
   title: string;
   rev: number;
+  read_only: boolean;
   graph: DiagramGraph;
   mermaid: string;
   source_text: string;

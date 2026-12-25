@@ -5,6 +5,7 @@ import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
 import { cloneChartData, DEFAULT_CHART_DATA } from "./charts";
 import { FrameCard } from "./FrameCard";
 import { GifPicker } from "./GifPicker";
+import { MermaidImportDialog } from "./MermaidImportDialog";
 import { PortalCard } from "./PortalCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
@@ -42,6 +43,7 @@ export function BoardCanvas() {
   const [dragActive, setDragActive] = useState(false);
   const [portalPickerOpen, setPortalPickerOpen] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
   const portalPickerRef = useRef(false);
@@ -475,6 +477,18 @@ export function BoardCanvas() {
         >
           <span aria-hidden="true">+</span> Insert card
         </button>
+        <button
+          type="button"
+          className="dockBtn"
+          aria-label="Import Mermaid"
+          onClick={() => {
+            setMenuOpen(false);
+            setPortalPickerOpen(false);
+            setImportOpen(true);
+          }}
+        >
+          Import Mermaid
+        </button>
       </div>
 
       {menuOpen ? (
@@ -542,6 +556,23 @@ export function BoardCanvas() {
             </span>
           </button>
         </div>
+      ) : null}
+
+      {importOpen ? (
+        <MermaidImportDialog
+          onClose={() => setImportOpen(false)}
+          onSubmit={async ({ source, title }) => {
+            const meta = kindMeta("diagram");
+            const position = placeCard(meta.defaultW, meta.defaultH);
+            const result = await useAtrium.getState().importMermaidCard({
+              source,
+              title,
+              x: position.x,
+              y: position.y,
+            });
+            return result.ok ? null : result.error;
+          }}
+        />
       ) : null}
 
       {recorderOpen ? (

@@ -8,6 +8,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "mermaid": "13.0.0",
     "omggif": "^1.0.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
