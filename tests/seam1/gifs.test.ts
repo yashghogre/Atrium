@@ -631,3 +631,56 @@ test("provider failures, timeouts and non-GIF downloads return clear structured 
   expect(cacheWithoutKey.body.error.code).toBe("invalid");
   expect(cacheWithoutKey.body.error.message).toContain("API key");
 });
+
+test("blocks SSRF URLs and unsafe redirects while allowing the configured mock provider and its safe redirects", async () => {
+  const { garden, open } = await openAlpha();
+  const save = await ws.api<SettingsBody>(open, "/api/settings/gif-provider/key", {
+    method: "PUT",
+    body: { apiKey: MOCK_PROVIDER_KEY },
+  });
+  expect(save.status).toBe(200);
+
+  const blockedUrls = [
+    "http://127.0.0.1:1/secret.gif",
+    "http://localhost/media/cat-1.gif",
+    "http://10.0.0.1/private.gif",
+    "http://172.16.0.5/private.gif",
+    "http://192.168.1.2/private.gif",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/loopback.gif",
+    "http://[fc00::1]/ula.gif",
+    "http://metadata.google.internal/computeMetadata/v1/",
+    "https://media.giphy.com@127.0.0.1/evil.gif",
+  ];
+  for (const url of blockedUrls) {
+    const blocked = await ws.api<ApiErrorBody>(open, `/api/gardens/${garden.id}/gifs/cache`, {
+      method: "POST",
+      body: { source: url },
+    });
+    expect(blocked.status, url).toBe(400);
+    expect(blocked.body.error.code, url).toBe("invalid");
+  }
+
+  const redirectTarget = encodeURIComponent("http://127.0.0.1:1/internal.gif");
+  const blockedRedirect = await ws.api<ApiErrorBody>(open, `/api/gardens/${garden.id}/gifs/cache`, {
+    method: "POST",
+    body: { source: `${provider.url}/redirect?to=${redirectTarget}` },
+  });
+  expect(blockedRedirect.status).toBe(400);
+  expect(blockedRedirect.body.error.code).toBe("invalid");
+  expect(provider.requestLog).toContain("/redirect");
+
+  const allowedRedirectTarget = encodeURIComponent(`${provider.url}/media/cat-1.gif`);
+  const allowedRedirect = await ws.api<CacheBody & ApiErrorBody>(
+    open,
+    `/api/gardens/${garden.id}/gifs/cache`,
+    { method: "POST", body: { source: `${provider.url}/redirect?to=${allowedRedirectTarget}` } },
+  );
+  expect(allowedRedirect.status).toBe(200);
+  expect(allowedRedirect.body.asset).toMatchObject({
+    id: sha256Hex(MOCK_GIF_A),
+    mime: "image/gif",
+    filename: "redirect.gif",
+  });
+  expect(provider.downloadHits["cat-1.gif"]).toBe(1);
+});

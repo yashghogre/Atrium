@@ -14,6 +14,14 @@ import { layoutDiagramGraph, LAYOUT_ALGORITHMS } from "./diagramLayout";
 import type { EdgeArrow, EdgeLine } from "./edges";
 import { assertGardenWritable } from "./gardenSettings";
 import {
+  decodeGifFirstFrame,
+  gifDimensionsAllowed,
+  MAX_GIF_HEIGHT,
+  MAX_GIF_PIXELS,
+  MAX_GIF_WIDTH,
+  parseGifDimensions,
+} from "./gifDecoder";
+import {
   type Actor,
   type ChangeEventData,
   type ChangeRecord,
@@ -566,10 +574,25 @@ function validateDecorationGif(db: Database, assetId: string): void {
       `GIF Asset ${assetId} is ${meta.size} bytes; decoration GIFs are capped at 2 MB (${MAX_DECORATION_GIF_BYTES} bytes).`,
     );
   }
-  const stored = readAssetBytes(db, assetId);
-  const magic =
-    stored && stored.bytes.length >= 6 ? String.fromCharCode(...stored.bytes.subarray(0, 6)) : "";
+  const found = readAssetBytes(db, assetId);
+  const bytes = found?.bytes ?? new Uint8Array();
+  const magic = bytes.length >= 6 ? String.fromCharCode(...bytes.subarray(0, 6)) : "";
   if (magic !== "GIF87a" && magic !== "GIF89a") {
+    throw new CardError("invalid", `Asset ${assetId} is not a valid GIF.`);
+  }
+  const dims = parseGifDimensions(bytes);
+  if (
+    !gifDimensionsAllowed(dims.width, dims.height) ||
+    dims.width > MAX_GIF_WIDTH ||
+    dims.height > MAX_GIF_HEIGHT ||
+    dims.width * dims.height > MAX_GIF_PIXELS
+  ) {
+    throw new CardError(
+      "invalid",
+      `GIF Asset ${assetId} has invalid or oversized dimensions (${dims.width}x${dims.height}).`,
+    );
+  }
+  if (decodeGifFirstFrame(bytes) === null) {
     throw new CardError("invalid", `Asset ${assetId} is not a valid GIF.`);
   }
 }

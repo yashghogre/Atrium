@@ -572,3 +572,47 @@ test("single-frame render helpers are deterministic and use only the first GIF f
   expect(Buffer.compare(Buffer.from(pngOne.png), Buffer.from(pngTwo.png))).toBe(0);
   expect(pngOne.decorations).toHaveLength(4);
 });
+
+test("oversized GIF headers fail validation and rendering gracefully without allocating decoded buffers", async () => {
+  const hugeHeader = new Uint8Array([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+  ]);
+  expect(gifFirstFramePng(hugeHeader)).toBeNull();
+  const rendered = renderDiagramSvg(
+    {
+      nodes: [
+        {
+          id: "n1",
+          kind: "shape",
+          shape: "box",
+          label: "Huge",
+          x: 40,
+          y: 40,
+          w: 160,
+          h: 60,
+          gifAssetId: "a".repeat(64),
+          gifPlacement: "background",
+        },
+      ],
+      edges: [],
+    },
+    new Map([["a".repeat(64), hugeHeader]]),
+  );
+  expect(rendered.svg).not.toContain("data:image/png");
+  expect(rendered.svg).toContain(">Huge<");
+
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const upload = await fetch(
+    `http://127.0.0.1:${open.port}/api/gardens/${garden.id}/assets?filename=huge.gif`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${open.token}`, "content-type": "image/gif" },
+      body: Buffer.from(hugeHeader),
+    },
+  );
+  expect(upload.status).toBe(400);
+  const payload = (await upload.json()) as { error?: { code?: string; message?: string } };
+  expect(payload.error?.code).toBe("invalid");
+  expect(payload.error?.message).toContain("GIF dimensions");
+});

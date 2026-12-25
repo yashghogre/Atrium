@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { type OpenResult, TestWorkspace } from "../helpers/workspace";
+import { type OpenResult, TestWorkspace, mutateGardenSqlite } from "../helpers/workspace";
 
 const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==";
@@ -474,4 +474,76 @@ test("sticker Cards are media-backed like GIF and image Cards", async () => {
   });
   expect(missingAsset.status).toBe(404);
   expect(missingAsset.body.error.code).toBe("not_found");
+});
+
+test("rejects active or malformed MIME types and escapes stored asset MIME data in SVG exports", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boardId = await mapBoardId(open, garden);
+  const pngBytes = new Uint8Array(Buffer.from(PNG_B64, "base64"));
+
+  for (const mime of [
+    'image/png" onerror="alert(1)',
+    'image/png; onerror="alert(1)',
+    "image/png<script>alert(1)</script>",
+    "image/svg+xml",
+    "text/html",
+    "application/javascript",
+    "application/xhtml+xml",
+  ]) {
+    const rejected = await uploadBytes(open, garden.id, pngBytes, { mime, filename: "bad.png" });
+    expect(rejected.status, mime).toBe(400);
+    expect(rejected.body.error.code, mime).toBe("invalid");
+  }
+
+  const accepted = await uploadBytes(open, garden.id, pngBytes, {
+    mime: "image/png; charset=binary",
+    filename: "shot.png",
+  });
+  expect(accepted.status).toBe(201);
+  expect(accepted.body.asset.mime).toBe("image/png");
+  const created = await ws.api<{ cards: Array<{ id: string }> }>(
+    open,
+    `/api/boards/${boardId}/cards`,
+    {
+      method: "POST",
+      body: {
+        cards: [
+          {
+            kind: "image",
+            body: { asset_id: accepted.body.asset.id, filename: "shot.png", text: "Shot" },
+          },
+        ],
+      },
+    },
+  );
+  expect(created.status).toBe(201);
+
+  // Simulate legacy/corrupt stored metadata created before MIME validation existed.
+  mutateGardenSqlite(garden.dbPath, "UPDATE assets SET mime = ? WHERE id = ?", [
+    'image/png" onerror="alert(1)',
+    accepted.body.asset.id,
+  ]);
+  const exported = await fetch(`http://127.0.0.1:${open.port}/api/boards/${boardId}/export/svg`, {
+    headers: { authorization: `Bearer ${open.token}` },
+  });
+  expect(exported.status).toBe(200);
+  const svg = await exported.text();
+  expect(svg).toContain('<image href="data:image/png;base64,');
+  expect(svg).not.toContain('onerror="alert(1)');
+  expect(svg).not.toContain("image/png&quot; onerror");
+  const hrefs = [...svg.matchAll(/<image href="([^"]*)"/g)].map((match) => match[1]);
+  expect(hrefs.length).toBeGreaterThan(0);
+  for (const href of hrefs) expect(href).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/);
+
+  const oversizedGif = new Uint8Array([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xff, 0xff, 0xff, 0xff, 0x00,
+  ]);
+  const rejectedGif = await uploadBytes(open, garden.id, oversizedGif, {
+    mime: "image/gif",
+    filename: "huge-header.gif",
+  });
+  expect(rejectedGif.status).toBe(400);
+  expect(rejectedGif.body.error.code).toBe("invalid");
+  expect(rejectedGif.body.error.message).toContain("dimensions");
 });

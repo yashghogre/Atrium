@@ -136,6 +136,17 @@ export async function startMockGifProvider(
       return;
     }
 
+    if (pathname === "/redirect") {
+      const target = url.searchParams.get("to");
+      if (!target) {
+        sendJson(response, 400, { error: "missing to" });
+        return;
+      }
+      response.writeHead(302, { location: target });
+      response.end();
+      return;
+    }
+
     const previewMatch = /^\/preview\/([^/]+)$/.exec(pathname);
     if (previewMatch) {
       const name = decodeURIComponent(previewMatch[1] as string);

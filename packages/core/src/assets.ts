@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { assertGardenWritable } from "./gardenSettings";
+import { MAX_GIF_HEIGHT, MAX_GIF_PIXELS, MAX_GIF_WIDTH, parseGifDimensions } from "./gifDecoder";
 
 /** Largest single Asset accepted into a Garden. */
 export const MAX_ASSET_BYTES = 50 * 1024 * 1024;
@@ -72,7 +73,42 @@ const BLOCKED_MIME = new Set([
   "application/x-javascript",
   "application/xml",
   "text/xml",
+  "text/css",
 ]);
+
+/** Strict media allowlist: stored MIME types are embedded in SVG data URIs and Content-Type headers. */
+const ALLOWED_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "video/ogg",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/flac",
+  "audio/webm",
+  "audio/aac",
+  "audio/x-wav",
+  "audio/x-m4a",
+  "application/pdf",
+  "application/zip",
+  "application/json",
+  "application/octet-stream",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+]);
+
+const MIME_TOKEN_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
+const RAW_MIME_RE =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*(?:\s*;\s*[a-z0-9!#$&^_.+-]+=(?:[a-z0-9!#$&^_.+-]+|"[a-z0-9!#$&^_.+ -]*"))*$/i;
 
 const EXTENSION_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -149,14 +185,21 @@ function sniffMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** Normalize a declared content type and reject active web content. */
+/** Normalize a declared media type, reject active content and enforce the strict MIME allowlist. */
 export function normalizeMime(raw: string | null | undefined, bytes: Uint8Array): string {
-  const declared = (raw ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const rawValue = (raw ?? "").trim();
+  if (rawValue.length > 300 || !RAW_MIME_RE.test(rawValue)) {
+    throw new AssetError("invalid", "Content type is not a valid media type.");
+  }
+  const declared = rawValue.split(";")[0]?.trim().toLowerCase() ?? "";
   let mime = declared;
   if (!mime || mime === "application/octet-stream" || mime === "binary/octet-stream") {
     mime = sniffMime(bytes) ?? "application/octet-stream";
   }
-  if (BLOCKED_MIME.has(mime)) {
+  if (!MIME_TOKEN_RE.test(mime)) {
+    throw new AssetError("invalid", "Content type is not a valid media type.");
+  }
+  if (BLOCKED_MIME.has(mime) || !ALLOWED_MIME.has(mime)) {
     throw new AssetError("invalid", `Content type ${mime} is not allowed for media Assets.`);
   }
   return mime;
@@ -176,12 +219,8 @@ function readPngDimensions(bytes: Uint8Array): { width: number; height: number }
 }
 
 function readGifDimensions(bytes: Uint8Array): { width: number; height: number } | null {
-  if (bytes.length < 10) return null;
-  const header = String.fromCharCode(...bytes.subarray(0, 6));
-  if (header !== "GIF87a" && header !== "GIF89a") return null;
-  const width = (bytes[6] as number) | ((bytes[7] as number) << 8);
-  const height = (bytes[8] as number) | ((bytes[9] as number) << 8);
-  return width > 0 && height > 0 ? { width, height } : null;
+  const dims = parseGifDimensions(bytes);
+  return dims.width > 0 && dims.height > 0 ? dims : null;
 }
 
 function sniffDimensions(
@@ -262,6 +301,20 @@ export function storeAsset(db: Database, input: StoreAssetInput): StoreAssetResu
     throw new AssetError("invalid", "filename must be 255 characters or fewer.");
   }
   const mime = normalizeMime(input.mime, bytes);
+  if (mime === "image/gif") {
+    const dims = readGifDimensions(bytes);
+    if (
+      dims &&
+      (dims.width > MAX_GIF_WIDTH ||
+        dims.height > MAX_GIF_HEIGHT ||
+        dims.width * dims.height > MAX_GIF_PIXELS)
+    ) {
+      throw new AssetError(
+        "invalid",
+        `GIF dimensions ${dims.width}x${dims.height} exceed the ${MAX_GIF_WIDTH}px side / ${MAX_GIF_PIXELS} pixel limit.`,
+      );
+    }
+  }
   if (input.durationMs !== undefined && input.durationMs !== null) {
     if (!Number.isSafeInteger(input.durationMs) || input.durationMs < 0) {
       throw new AssetError("invalid", "durationMs must be a non-negative integer.");
@@ -315,9 +368,14 @@ export interface StoreAssetFromPathInput {
   source?: Record<string, unknown>;
 }
 
+function isInsideDir(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 /**
- * Read a local file and store its bytes. Absolute paths are used as-is; relative paths
- * resolve against the Garden folder, never the daemon process cwd.
+ * Read a Garden-local file and store its bytes. `rawPath` must be a relative path
+ * resolving inside the Garden folder after symlinks; absolute paths and escapes fail.
  */
 export function storeAssetFromPath(
   db: Database,
@@ -328,7 +386,28 @@ export function storeAssetFromPath(
   if (typeof rawPath !== "string" || rawPath.trim() === "") {
     throw new AssetError("invalid", "file_path must be a non-empty path.");
   }
-  const resolved = path.isAbsolute(rawPath) ? rawPath : path.resolve(gardenDir, rawPath);
+  if (path.isAbsolute(rawPath)) {
+    throw new AssetError("invalid", "file_path must be relative to the Garden folder.");
+  }
+  let gardenRoot: string;
+  try {
+    gardenRoot = realpathSync(gardenDir);
+  } catch {
+    gardenRoot = path.resolve(gardenDir);
+  }
+  const candidate = path.resolve(gardenRoot, rawPath);
+  if (!isInsideDir(gardenRoot, candidate)) {
+    throw new AssetError("invalid", `File ${rawPath} is outside the Garden folder.`);
+  }
+  let resolved: string;
+  try {
+    resolved = realpathSync(candidate);
+  } catch {
+    throw new AssetError("invalid", `File ${rawPath} could not be found or read.`);
+  }
+  if (!isInsideDir(gardenRoot, resolved)) {
+    throw new AssetError("invalid", `File ${rawPath} is outside the Garden folder.`);
+  }
   let stats: ReturnType<typeof statSync>;
   try {
     stats = statSync(resolved);

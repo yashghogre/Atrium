@@ -58,6 +58,13 @@ A decoration points at an Asset in the same Garden stored in `assets`. The Asset
 - be at most **2 MB** (2,097,152 bytes); larger Assets fail with `invalid` and a message
   naming the 2 MB limit. Media Cards may still use larger Assets.
 
+GIF headers are also capped before decoding or rendering: at most **4096px** per side,
+**16,777,216 pixels** total (width × height) and **512 frames**. Uploads whose GIF header
+exceeds those dimensions or pixels fail with `invalid`; decoration validation rejects
+oversized header dimensions or unreadable bytes even for legacy Assets; and the decoder
+returns `null` instead of allocating memory so static renders fall back to the normal
+media placeholder.
+
 All writes validate the whole batch first, so a rejected decoration leaves the graph and
 diagram revision unchanged. Node decorations attach/remove through PATCH
 `/api/diagrams/:id/nodes` and MCP `update_diagram_nodes` (`patch.gifAssetId` /

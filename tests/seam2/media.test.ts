@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { callListBoards, callTool, connectMcp, type McpSession } from "../helpers/mcp";
 import { TestWorkspace } from "../helpers/workspace";
@@ -93,7 +93,7 @@ test("create_nodes creates media Cards from file paths and Asset ids, get_node r
           style: { source: "agent" },
         },
         { kind: "gif", file_path: "media/anim.gif" },
-        { kind: "file/pdf", file_path: path.join(mediaDir, "doc.pdf") },
+        { kind: "file/pdf", file_path: "media/doc.pdf" },
         {
           kind: "image",
           asset_id: pngHash,
@@ -253,4 +253,55 @@ test("get_media and media Card creation return structured invalid and not_found 
     expect(result.isError, label).toBe(true);
     expect(result.error?.code, label).toBe(code);
   }
+});
+
+test("file_path must be relative and resolve inside the Garden folder after symlinks", async () => {
+  const garden = ws.initGarden("alpha");
+  const mediaDir = path.join(garden.dir, "media");
+  mkdirSync(mediaDir, { recursive: true });
+  const pngBytes = Buffer.from(PNG_B64, "base64");
+  writeFileSync(path.join(mediaDir, "inside.png"), pngBytes);
+  const outsideFile = path.join(ws.root, "outside.png");
+  writeFileSync(outsideFile, pngBytes);
+  symlinkSync(outsideFile, path.join(mediaDir, "escape-file.png"));
+  symlinkSync(ws.root, path.join(garden.dir, "escape-dir"));
+
+  session = await connectMcp(ws, { cwd: garden.dir });
+  const map = (await callListBoards(session)).result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const rejected = [
+    path.join(mediaDir, "inside.png"),
+    "../outside.png",
+    "media/../../outside.png",
+    "media/escape-file.png",
+    "escape-dir/outside.png",
+  ];
+  for (const filePath of rejected) {
+    const result = await callTool(session, "create_nodes", {
+      board_id: map.id,
+      nodes: [{ kind: "image", file_path: filePath }],
+    });
+    expect(result.isError, filePath).toBe(true);
+    expect(result.error?.code, filePath).toBe("invalid");
+  }
+  const cardsAfter = await callTool<{ cards: unknown[] }>(session, "get_board_outline", {
+    board_id: map.id,
+  });
+  expect(cardsAfter.result?.cards).toEqual([]);
+
+  const allowed = await callTool<{
+    cards: Array<{ kind: string; body: { asset_id?: string; filename?: string } }>;
+  }>(session, "create_nodes", {
+    board_id: map.id,
+    nodes: [
+      { kind: "image", file_path: "media/inside.png" },
+      { kind: "image", file_path: "media/../media/inside.png" },
+    ],
+  });
+  expect(allowed.isError).toBe(false);
+  expect(allowed.result?.cards.map((card) => card.body.filename)).toEqual([
+    "inside.png",
+    "inside.png",
+  ]);
 });

@@ -625,13 +625,14 @@ function cardMarkup(
         const frame = gifFirstFramePng(asset.bytes);
         if (frame) uri = svgDataUriForFrame(frame.png);
       } else if (asset.mime.startsWith("image/")) {
-        uri = `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString("base64")}`;
+        const safeMime = /^image\/[a-z0-9.+-]+$/.test(asset.mime) ? asset.mime : "image/png";
+        uri = `data:${safeMime};base64,${Buffer.from(asset.bytes).toString("base64")}`;
       }
       if (uri) {
         const clipId = `${prefix}-media-${card.id}`;
         parts.push(
           `<defs><clipPath id="${clipId}"><rect x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" rx="8"/></clipPath></defs>`,
-          `<g clip-path="url(#${clipId})"><rect x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" fill="#0e0e12"/><image href="${uri}" x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" preserveAspectRatio="xMidYMid meet"/></g>`,
+          `<g clip-path="url(#${clipId})"><rect x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" fill="#0e0e12"/><image href="${escapeXml(uri)}" x="${round(innerX)}" y="${round(innerY)}" width="${round(innerW)}" height="${round(innerH)}" preserveAspectRatio="xMidYMid meet"/></g>`,
         );
         const caption = bodyText(card) || asset.filename || "";
         if (caption) {

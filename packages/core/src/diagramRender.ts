@@ -492,7 +492,7 @@ function surfaceMarkup(
     return [
       `<defs><clipPath id="${clipId}">${shapeDefs.join("")}</clipPath></defs>`,
       shapeElements(node, `fill="${escapeXml(paint.fill)}" stroke="none"`).join(""),
-      `<g clip-path="url(#${clipId})"><image href="${gifUri}" x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" preserveAspectRatio="xMidYMid slice"/><rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" fill="#0a0c12" opacity="0.5"/></g>`,
+      `<g clip-path="url(#${clipId})"><image href="${escapeXml(gifUri)}" x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" preserveAspectRatio="xMidYMid slice"/><rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" fill="#0a0c12" opacity="0.5"/></g>`,
       shapeElements(
         node,
         `fill="none" stroke="${escapeXml(paint.stroke)}" stroke-width="1.5"${extraShapeAttrs}${roughFilter}`,
@@ -506,7 +506,7 @@ function surfaceMarkup(
   return [
     baseShapes(baseAttrs),
     `<defs><clipPath id="${clipId}">${shapeDefs.join("")}</clipPath><clipPath id="${tileId}"><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6"/></clipPath></defs>`,
-    `<g clip-path="url(#${clipId})"><g clip-path="url(#${tileId})"><image href="${gifUri}" x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" preserveAspectRatio="xMidYMid slice"/></g><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6" fill="none" stroke="#ffffff" stroke-opacity="0.22"/></g>`,
+    `<g clip-path="url(#${clipId})"><g clip-path="url(#${tileId})"><image href="${escapeXml(gifUri)}" x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" preserveAspectRatio="xMidYMid slice"/></g><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6" fill="none" stroke="#ffffff" stroke-opacity="0.22"/></g>`,
   ].join("");
 }
 
@@ -531,7 +531,7 @@ function iconMarkup(node: DiagramNode, ctx: MarkupContext, paint: NodePaint): st
   if (gifUri) {
     parts.push(
       `<defs><clipPath id="${tileClipId}"><rect x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" rx="12"/></clipPath></defs>`,
-      `<g clip-path="url(#${tileClipId})"><image href="${gifUri}" x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" preserveAspectRatio="xMidYMid slice"/></g>`,
+      `<g clip-path="url(#${tileClipId})"><image href="${escapeXml(gifUri)}" x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" preserveAspectRatio="xMidYMid slice"/></g>`,
     );
   }
   const data = node.icon ? ctx.icons[node.icon] : undefined;
@@ -654,7 +654,7 @@ function stickerMarkup(
     `<g ${attributes}>`,
     `<defs><clipPath id="${clipId}"><rect x="${round(x)}" y="${round(y)}" width="${size}" height="${size}" rx="7"/></clipPath></defs>`,
     `<rect x="${round(x - 2)}" y="${round(y - 2)}" width="${size + 4}" height="${size + 4}" rx="9" fill="${backdrop}" stroke="${backdrop}" stroke-width="1.5"/>`,
-    `<g clip-path="url(#${clipId})"><image href="${gifUri}" x="${round(x)}" y="${round(y)}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice"/></g>`,
+    `<g clip-path="url(#${clipId})"><image href="${escapeXml(gifUri)}" x="${round(x)}" y="${round(y)}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice"/></g>`,
     `</g>`,
   ].join("");
 }
