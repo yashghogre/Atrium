@@ -23,21 +23,57 @@ export interface Board {
   updated_at: string;
 }
 
+export type CardKind =
+  "sticky" | "note" | "question" | "decision" | "source" | "link" | "heading" | "code" | "table";
+
+export interface CardBody {
+  text: string;
+}
+
 export interface Card {
   id: string;
   board_id: string;
-  kind: string;
+  kind: CardKind;
   x: number;
   y: number;
   w: number;
   h: number;
   rot: number;
   z: number;
-  body_json: string;
-  style_json: string;
+  parent_id: string | null;
+  body: CardBody;
+  style: Record<string, unknown>;
+  rev: number;
+  source_paths: string[];
+  verified_commit: string | null;
   status: string | null;
-  tags_json: string;
-  [key: string]: unknown;
+  tags: string[];
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface CardPatch {
+  body?: CardBody;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rot?: number;
+  style?: Record<string, unknown>;
+}
+
+export interface Camera {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export const DEFAULT_CAMERA: Camera = { x: 0, y: 0, z: 1 };
+
+export interface BoardDetailResponse {
+  board: Board;
+  cards: Card[];
+  camera: Camera;
 }
 
 export interface TemplateSummary {
@@ -63,16 +99,15 @@ export class ApiError extends Error {
 
 export async function apiRequest<T>(
   token: string,
-  method: string,
   path: string,
-  body?: unknown,
+  options: { method?: string; body?: unknown } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-  if (body !== undefined) headers["content-type"] = "application/json";
+  if (options.body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(path, {
-    method,
+    method: options.method ?? "GET",
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
   const payload = (await response.json().catch(() => null)) as
     | (T & { error?: { code?: string; message?: string } })
@@ -88,5 +123,5 @@ export async function apiRequest<T>(
 }
 
 export function apiGet<T>(token: string, path: string): Promise<T> {
-  return apiRequest<T>(token, "GET", path);
+  return apiRequest<T>(token, path);
 }

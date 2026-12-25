@@ -1,3 +1,5 @@
+import type { Camera, CardDto } from "./cards";
+
 export const SPACES = ["map", "brain", "work", "inbox", "archive"] as const;
 export type Space = (typeof SPACES)[number];
 
@@ -56,5 +58,6 @@ export interface CardRow {
 
 export interface BoardDetail {
   board: BoardSummary;
-  cards: CardRow[];
+  cards: CardDto[];
+  camera: Camera;
 }

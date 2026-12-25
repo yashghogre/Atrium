@@ -8,18 +8,9 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { registerCardTools } from "./mcpCards";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
-
-type ToolErrorCode = "not_found" | "invalid" | "forbidden" | "stale_rev" | "internal";
-
-class ToolError extends Error {
-  readonly code: ToolErrorCode;
-
-  constructor(code: ToolErrorCode, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
+import { ToolError, type ToolErrorCode } from "./toolError";
 
 /** Resolve the Garden from the project folder, or from an explicit garden_id. Reads never create one. */
 export function resolveGardenForCall(explicitGardenId?: string): GardenRecord {
@@ -355,6 +346,12 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       }
     },
   );
+
+  registerCardTools(server, {
+    resolveGarden: resolveGardenForCall,
+    connectDaemon,
+    request: apiRequest,
+  });
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

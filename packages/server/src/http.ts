@@ -15,6 +15,7 @@ import {
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import { handleCardRoute } from "./httpCards";
 
 export interface WsData {
   client: string;
@@ -197,7 +198,14 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
         const store = getStore(ctx, garden);
         if (!store) continue;
         const detail = getBoard(store, garden.id, boardId);
-        if (detail) return json({ garden, board: detail.board, cards: detail.cards });
+        if (detail) {
+          return json({
+            garden,
+            board: detail.board,
+            cards: detail.cards,
+            camera: detail.camera,
+          });
+        }
       }
       return jsonError(404, "not_found", `Board ${boardId} was not found.`);
     }
@@ -225,6 +233,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
     }
     return jsonError(405, "method_not_allowed", "Use GET or PATCH.");
   }
+  const cardResponse = await handleCardRoute(ctx, request, url);
+  if (cardResponse) return cardResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import { listCards, parseCamera } from "./cards";
 import { nowMs } from "./clock";
 import { type GardenStore, withImmediateTransaction } from "./store";
 import { type BuiltinTemplate, getBuiltinTemplate } from "./templates";
-import type { BoardDetail, BoardSummary, BoardType, CardRow, Space } from "./types";
+import type { BoardDetail, BoardSummary, BoardType, Space } from "./types";
 
 /** A Temporary Board moves to Archive 7 days after its last activity (open or edit). */
 export const TEMP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -39,13 +40,14 @@ interface BoardRow {
   status: "active" | "archived";
   sort_order: number;
   rev: number;
+  camera_json: string;
   card_count: number;
   created_at: string;
   updated_at: string;
 }
 
 const BOARD_SELECT = `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order,
-       b.rev, b.created_at, b.updated_at,
+       b.rev, b.camera_json, b.created_at, b.updated_at,
        (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
   FROM boards b`;
 
@@ -54,22 +56,12 @@ const SPACE_ORDER_SQL = `CASE b.space
     WHEN 'inbox' THEN 3 ELSE 4 END`;
 
 function toSummary(gardenId: string, row: BoardRow): BoardSummary {
-  const { temp_until, ...rest } = row;
+  const { temp_until, camera_json: _cameraJson, ...rest } = row;
   return { ...rest, garden_id: gardenId, temporary: temp_until !== null, temp_until };
 }
 
 function readBoardRow(db: Database, boardId: string): BoardRow | null {
   return db.query<BoardRow, [string]>(`${BOARD_SELECT} WHERE b.id = ?`).get(boardId);
-}
-
-function readCards(db: Database, boardId: string): CardRow[] {
-  return db
-    .query<CardRow, [string]>(
-      `SELECT id, board_id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
-              rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at
-       FROM nodes WHERE board_id = ? ORDER BY z ASC, id ASC`,
-    )
-    .all(boardId);
 }
 
 function spaceBoardIds(db: Database, space: Space): string[] {
@@ -176,7 +168,11 @@ export function getBoard(
     });
     row = readBoardRow(db, boardId) ?? row;
   }
-  return { board: toSummary(gardenId, row), cards: readCards(db, boardId) };
+  return {
+    board: toSummary(gardenId, row),
+    cards: listCards(db, boardId),
+    camera: parseCamera(row.camera_json),
+  };
 }
 
 export interface CreateBoardInput {

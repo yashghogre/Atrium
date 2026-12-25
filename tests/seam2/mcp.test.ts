@@ -80,7 +80,7 @@ function expectMapAndInbox(
   }
 }
 
-test("atrium mcp exposes list_boards, create_board and update_board with read/write annotations", async () => {
+test("atrium mcp exposes board management and text card tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
   const tools = await session.client.listTools();
@@ -88,6 +88,9 @@ test("atrium mcp exposes list_boards, create_board and update_board with read/wr
     "list_boards",
     "create_board",
     "update_board",
+    "get_node",
+    "create_nodes",
+    "update_nodes",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -119,6 +122,14 @@ test("atrium mcp exposes list_boards, create_board and update_board with read/wr
   for (const field of ["title", "space", "order", "archive", "temporary", "keep"]) {
     expect(patchProps).toContain(field);
   }
+
+  expect(byName.get("get_node")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("create_nodes")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("update_nodes")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("get_node")?.inputSchema.required ?? []).toContain("id");
+  expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("board_id");
+  expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("nodes");
+  expect(byName.get("update_nodes")?.inputSchema.required ?? []).toContain("nodes");
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {
@@ -341,4 +352,167 @@ test("an MCP session keeps the daemon alive past the idle timeout", async () => 
   const second = await callListBoards(session);
   expectMapAndInbox(second, garden);
   expect(ws.readRuntime()?.pid).toBe(pid as number);
+});
+
+interface CardResult {
+  id: string;
+  board_id: string;
+  kind: string;
+  body: { text: string };
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  style: Record<string, unknown>;
+  rev: number;
+  updated_at: string;
+}
+
+test("create_nodes, update_nodes and get_node share text card content, geometry and structured errors", async () => {
+  const garden = ws.initGarden("alpha");
+  session = await connectMcp(ws, { cwd: garden.dir });
+  const boards = await callListBoards(session);
+  const map = boards.result?.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+
+  const kinds = [
+    "sticky",
+    "note",
+    "question",
+    "decision",
+    "source",
+    "link",
+    "heading",
+    "code",
+    "table",
+  ];
+  const created = await callTool<{ ok: boolean; ids: string[]; cards: CardResult[] }>(
+    session,
+    "create_nodes",
+    {
+      board_id: map.id,
+      nodes: kinds.map((kind, index) => ({
+        kind,
+        body: { text: `Agent ${kind}` },
+        x: index * 40,
+        y: index * 20,
+        w: 280,
+        h: 180,
+        rot: index === 0 ? 0 : 5,
+        style: { source: "agent" },
+      })),
+    },
+  );
+  expect(created.isError).toBe(false);
+  expect(created.result?.ok).toBe(true);
+  expect(created.result?.ids).toHaveLength(9);
+  expect(created.result?.cards.map((card) => card.kind)).toEqual(kinds);
+  const sticky = created.result?.cards[0];
+  if (!sticky) throw new Error("Expected created sticky card");
+  expect(sticky).toMatchObject({
+    board_id: map.id,
+    kind: "sticky",
+    body: { text: "Agent sticky" },
+    x: 0,
+    y: 0,
+    w: 280,
+    h: 180,
+    rot: 0,
+    style: { source: "agent" },
+    rev: 1,
+  });
+  expect(sticky.id).toBe(created.result?.ids[0] as string);
+
+  const read = await callTool<CardResult>(session, "get_node", { id: sticky.id });
+  expect(read.isError).toBe(false);
+  expect(read.result).toMatchObject({
+    id: sticky.id,
+    kind: "sticky",
+    body: { text: "Agent sticky" },
+    x: 0,
+    y: 0,
+    w: 280,
+    h: 180,
+    rot: 0,
+    style: { source: "agent" },
+    rev: 1,
+  });
+
+  const updated = await callTool<{ ok: boolean; ids: string[]; cards: CardResult[] }>(
+    session,
+    "update_nodes",
+    {
+      nodes: [
+        {
+          id: sticky.id,
+          patch: {
+            body: { text: "Agent edited" },
+            x: 120,
+            y: 80,
+            w: 300,
+            h: 200,
+            rot: -12,
+            style: { reviewed: true },
+          },
+          expected_rev: 1,
+        },
+      ],
+    },
+  );
+  expect(updated.isError).toBe(false);
+  expect(updated.result?.ids).toEqual([sticky.id]);
+  expect(updated.result?.cards[0]).toMatchObject({
+    id: sticky.id,
+    body: { text: "Agent edited" },
+    x: 120,
+    y: 80,
+    w: 300,
+    h: 200,
+    rot: -12,
+    style: { source: "agent", reviewed: true },
+    rev: 2,
+  });
+
+  const reread = await callTool<CardResult>(session, "get_node", { id: sticky.id });
+  expect(reread.result).toMatchObject({
+    body: { text: "Agent edited" },
+    x: 120,
+    y: 80,
+    w: 300,
+    h: 200,
+    rot: -12,
+    rev: 2,
+  });
+
+  const invalidKind = await callTool(session, "create_nodes", {
+    board_id: map.id,
+    nodes: [{ kind: "diagram", body: { text: "nope" } }],
+  });
+  expect(invalidKind.isError).toBe(true);
+  expect(invalidKind.error?.code).toBe("invalid");
+  const invalidUpdate = await callTool(session, "update_nodes", {
+    nodes: [{ id: sticky.id, patch: { body: { text: 42 } } }],
+  });
+  expect(invalidUpdate.isError).toBe(true);
+  expect(invalidUpdate.error?.code).toBe("invalid");
+  const stale = await callTool(session, "update_nodes", {
+    nodes: [{ id: sticky.id, patch: { x: 1 }, expected_rev: 1 }],
+  });
+  expect(stale.isError).toBe(true);
+  expect(stale.error?.code).toBe("stale_rev");
+  const missingNode = await callTool(session, "get_node", { id: "missing-card" });
+  expect(missingNode.isError).toBe(true);
+  expect(missingNode.error?.code).toBe("not_found");
+  const missingBoard = await callTool(session, "create_nodes", {
+    board_id: "missing-board",
+    nodes: [{ kind: "sticky" }],
+  });
+  expect(missingBoard.isError).toBe(true);
+  expect(missingBoard.error?.code).toBe("not_found");
+  const missingUpdate = await callTool(session, "update_nodes", {
+    nodes: [{ id: "missing-card", patch: { x: 1 } }],
+  });
+  expect(missingUpdate.isError).toBe(true);
+  expect(missingUpdate.error?.code).toBe("not_found");
 });

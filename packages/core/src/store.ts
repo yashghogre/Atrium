@@ -2,8 +2,9 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { listCards, parseCamera } from "./cards";
 import { migrate } from "./migrations";
-import type { BoardDetail, BoardSummary, CardRow, Space } from "./types";
+import type { BoardDetail, BoardSummary, Space } from "./types";
 
 interface RawBoardRow {
   id: string;
@@ -51,7 +52,7 @@ export class GardenStore {
     this.db.close();
   }
 
-  /** Shared connection for domain modules that keep their own queries (books, cards, diagrams). */
+  /** SQLite handle for feature modules that own their own queries (boards, cards, diagrams). */
   get database(): Database {
     return this.db;
   }
@@ -107,24 +108,19 @@ export class GardenStore {
 
   getBoard(gardenId: string, boardId: string): BoardDetail | null {
     const board = this.db
-      .query<RawBoardRow, [string]>(
+      .query<RawBoardRow & { camera_json: string }, [string]>(
         `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order, b.rev,
-                b.created_at, b.updated_at,
+                b.camera_json, b.created_at, b.updated_at,
                 (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
          FROM boards b WHERE b.id = ?`,
       )
       .get(boardId);
     if (!board) return null;
-    const cards = this.db
-      .query<CardRow, [string]>(
-        `SELECT id, board_id, kind, x, y, w, h, rot, z, parent_id, body_json, style_json,
-                rev, source_paths_json, verified_commit, status, tags_json, updated_by, updated_at
-         FROM nodes WHERE board_id = ? ORDER BY z ASC, id ASC`,
-      )
-      .all(boardId);
+    const { camera_json: cameraJson, ...summary } = board;
     return {
-      board: { ...board, garden_id: gardenId, temporary: board.temp_until !== null },
-      cards,
+      board: { ...summary, garden_id: gardenId, temporary: summary.temp_until !== null },
+      cards: listCards(this.db, boardId),
+      camera: parseCamera(cameraJson),
     };
   }
 }

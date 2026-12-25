@@ -27,7 +27,7 @@ interface CardDto {
   h: number;
   rot: number;
   z: number;
-  body_json: string;
+  body: { text: string };
 }
 
 interface BoardsResponse {
@@ -158,7 +158,7 @@ test("creates typed boards from built-in templates with starter cards", async ()
   expect(brain.body.cards).toHaveLength(5);
   for (const card of brain.body.cards) {
     expect(ALLOWED_STARTER_KINDS.has(card.kind)).toBe(true);
-    const body = JSON.parse(card.body_json) as Record<string, unknown>;
+    const body = card.body;
     expect(Object.keys(body)).toEqual(["text"]);
     expect(typeof body.text).toBe("string");
     expect(String(body.text).length).toBeGreaterThan(0);
@@ -168,7 +168,7 @@ test("creates typed boards from built-in templates with starter cards", async ()
     expect(Number.isFinite(card.rot)).toBe(true);
   }
   const heading = brain.body.cards.find((card) => card.kind === "heading");
-  expect(heading ? JSON.parse(heading.body_json).text : "").toBe("How it works");
+  expect(heading?.body.text).toBe("How it works");
 
   const plan = await createBoard(open, garden.id, { template: "plan" });
   expect(plan.status).toBe(201);

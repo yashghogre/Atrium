@@ -58,17 +58,17 @@ export interface WriteBoardResult {
   summary: string;
 }
 
-export interface ToolCallOutcome<T> {
+export interface ToolCallOutcome<T = unknown> {
   isError: boolean;
   result?: T;
   error?: { code: string; message: string };
 }
 
-/** Call one MCP tool and read its structured result or structured error payload. */
-export async function callTool<T>(
+/** Call any MCP tool and read its structured result or structured error payload. */
+export async function callTool<T = unknown>(
   session: McpSession,
   name: string,
-  args: Record<string, unknown>,
+  args: Record<string, unknown> = {},
 ): Promise<ToolCallOutcome<T>> {
   const response = await session.client.callTool({ name, arguments: args });
   const textBlock = Array.isArray(response.content)
