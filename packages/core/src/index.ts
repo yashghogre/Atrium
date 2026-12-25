@@ -42,3 +42,4 @@ export * from "./templates";
 export * from "./types";
 export * from "./userTemplates";
 export * from "./validate";
+export * from "./version";

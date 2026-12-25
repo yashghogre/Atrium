@@ -85,6 +85,7 @@ function expectMapAndInbox(
 test("atrium mcp exposes board, card, media, edge, gif, search, understanding and diagram tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
+  expect(session.client.getServerVersion()).toMatchObject({ name: "atrium", version: "0.1.0" });
   const tools = await session.client.listTools();
   expect(tools.tools.map((tool) => tool.name)).toEqual([
     "list_boards",

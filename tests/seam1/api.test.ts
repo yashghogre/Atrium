@@ -161,10 +161,11 @@ test("daemon requires the token on HTTP and WebSocket endpoints and keeps its ru
   expect(Number(open.url.port)).toBeGreaterThan(0);
   expect(open.token.length).toBeGreaterThan(20);
 
-  const health = await ws.api<{ ok: boolean; pid: number }>(open, "/api/health");
+  const health = await ws.api<{ ok: boolean; pid: number; version: string }>(open, "/api/health");
   expect(health.status).toBe(200);
   expect(health.body.ok).toBe(true);
   expect(health.body.pid).toBe(open.pid);
+  expect(health.body.version).toBe("0.1.0");
 
   for (const apiPath of ["/api/health", "/api/gardens", `/api/gardens/${garden.id}/boards`]) {
     expect((await ws.api(open, apiPath, { token: null })).status).toBe(401);

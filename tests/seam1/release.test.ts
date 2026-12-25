@@ -258,6 +258,9 @@ describe("version check", () => {
     const fixture = tempDir("version");
     mkdirSync(path.join(fixture, "packages", "a"), { recursive: true });
     mkdirSync(path.join(fixture, "packages", "b"), { recursive: true });
+    mkdirSync(path.join(fixture, "packages", "core", "src"), { recursive: true });
+    const versionConstant = path.join(fixture, "packages", "core", "src", "version.ts");
+    writeFileSync(versionConstant, 'export const ATRIUM_VERSION = "1.2.0";\n');
     writeFileSync(
       path.join(fixture, "package.json"),
       JSON.stringify({
@@ -290,6 +293,12 @@ describe("version check", () => {
     const matched = run(BUN_BIN, [script, "--tag", "v1.2.0"], { cwd: fixture });
     expect(matched.code).toBe(0);
     expect(matched.stdout).toContain("1.2.0");
+
+    writeFileSync(versionConstant, 'export const ATRIUM_VERSION = "9.9.9";\n');
+    const driftedConstant = run(BUN_BIN, [script], { cwd: fixture });
+    expect(driftedConstant.code).not.toBe(0);
+    expect(driftedConstant.stderr).toContain("packages/core/src/version.ts");
+    expect(driftedConstant.stderr).toContain("9.9.9");
   });
 });
 

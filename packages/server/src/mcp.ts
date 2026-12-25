@@ -1,4 +1,5 @@
 import {
+  ATRIUM_VERSION,
   type BoardSummary,
   findGardenByDir,
   findGardenDirFor,
@@ -111,7 +112,7 @@ function boardView(board: BoardSummary) {
 }
 
 export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<void> {
-  const server = new McpServer({ name: "atrium", version: "0.1.0" });
+  const server = new McpServer({ name: "atrium", version: ATRIUM_VERSION });
   const sessionId = crypto.randomUUID();
   let keepalive: WebSocket | null = null;
 

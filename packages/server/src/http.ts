@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import {
+  ATRIUM_VERSION,
   BoardError,
   type ChangeEventData,
   createBoard,
@@ -145,7 +146,7 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   const pathname = url.pathname;
   if (pathname === "/api/health") {
     if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
-    return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: "0.1.0" });
+    return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: ATRIUM_VERSION });
   }
   if (pathname === "/api/gardens") {
     if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");

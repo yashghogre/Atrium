@@ -98,6 +98,23 @@ function workspaceDirs(root: string, workspaces: string[]): string[] {
   return dirs;
 }
 
+const VERSION_CONSTANT_FILE = "packages/core/src/version.ts";
+
+function readSharedVersionConstant(root: string): string {
+  const file = path.join(root, VERSION_CONSTANT_FILE);
+  if (!existsSync(file)) {
+    throw new Error(
+      `Cannot read ${VERSION_CONSTANT_FILE}: shared ATRIUM_VERSION constant is missing.`,
+    );
+  }
+  const text = readFileSync(file, "utf8");
+  const match = /export\s+const\s+ATRIUM_VERSION\s*=\s*["']([^"']+)["']\s*;?/.exec(text);
+  if (!match?.[1]) {
+    throw new Error(`${VERSION_CONSTANT_FILE} must export const ATRIUM_VERSION = "X.Y.Z".`);
+  }
+  return match[1];
+}
+
 function checkVersions(
   root: string,
   tag?: string,
@@ -145,6 +162,18 @@ function checkVersions(
     throw new Error(`Package versions do not match:\n${detail}`);
   }
   const shared = versions[0] as string;
+
+  const constant = readSharedVersionConstant(root);
+  if (!VERSION_RE.test(constant)) {
+    problems.push(
+      `${VERSION_CONSTANT_FILE}: ATRIUM_VERSION ${JSON.stringify(constant)} is malformed (expected X.Y.Z).`,
+    );
+  } else if (constant !== shared) {
+    problems.push(
+      `${VERSION_CONSTANT_FILE}: ATRIUM_VERSION is ${constant}, but every package is at ${shared}.`,
+    );
+  }
+  if (problems.length > 0) throw new Error(problems.join("\n"));
 
   if (tag !== undefined) {
     const tagVersion = tag.slice(1);

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
 import {
+  ATRIUM_VERSION,
   findGardenByDir,
   findGardenDirFor,
   initGarden,
@@ -11,7 +12,7 @@ import {
 } from "@atrium/core";
 import { ensureDaemon, runDaemon, runMcpServer, type SpawnSpec } from "@atrium/server";
 
-const VERSION = "0.1.0";
+const VERSION = ATRIUM_VERSION;
 
 const HELP = `atrium ${VERSION} — local-first visual workspace for you and your coding agents
 

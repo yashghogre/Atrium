@@ -271,6 +271,11 @@ async function main(): Promise<void> {
     }
     const health = (await healthResponse.json()) as { ok?: boolean; version?: string };
     if (health.ok !== true) throw new Error("GET /api/health did not return ok: true.");
+    if (health.version !== version) {
+      throw new Error(
+        `GET /api/health returned version ${health.version ?? "(none)"}, expected ${version}.`,
+      );
+    }
 
     const gardensResponse = await apiGet("/api/gardens");
     if (gardensResponse.status !== 200) {
@@ -330,6 +335,12 @@ async function main(): Promise<void> {
     const client = new Client({ name: "atrium-release-smoke", version: version });
     try {
       await client.connect(transport);
+      const serverInfo = client.getServerVersion();
+      if (!serverInfo || serverInfo.name !== "atrium" || serverInfo.version !== version) {
+        throw new Error(
+          `MCP serverInfo reported ${serverInfo?.name ?? "(none)"} ${serverInfo?.version ?? "(none)"}, expected atrium ${version}.`,
+        );
+      }
       const response = await client.callTool({ name: "list_boards", arguments: {} });
       const payload = parseBoardList(response);
       if (payload.garden.id !== garden.id) {
