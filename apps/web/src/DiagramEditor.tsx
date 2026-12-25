@@ -18,6 +18,7 @@ import {
   type NodeShape,
 } from "./api";
 import { edgeGeometry } from "./diagramGeometry";
+import { DiagramExportButtons } from "./DiagramExportButtons";
 import { GifDecorationCanvas } from "./GifDecorationCanvas";
 import { GifPicker } from "./GifPicker";
 import {
@@ -817,6 +818,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
           >
             &lt;&gt;
           </button>
+          <DiagramExportButtons token={token} diagramId={diagram.id} />
         </div>
         {mermaidOpen ? (
           <MermaidPanel source={diagram.mermaid} readOnly onClose={() => setMermaidOpen(false)} />
@@ -1425,6 +1427,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         >
           &lt;&gt;
         </button>
+        <DiagramExportButtons token={token} diagramId={diagram.id} />
         <label className="diagramThemeField">
           <span>Theme</span>
           <select

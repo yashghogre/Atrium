@@ -7,19 +7,23 @@ their first frame only.
 
 ## HTTP routes
 
-Both routes require the daemon bearer token and accept `GET` only.
+All routes require the daemon bearer token and accept `GET` only.
 
 | Route | Target |
 | --- | --- |
 | `/api/boards/:boardId/export/:format` | One Board |
 | `/api/gardens/:gardenId/export/:format` | Whole Garden (all Boards in sidebar order) |
+| `/api/diagrams/:diagramId/export/:format` | One Diagram (by diagram id or Diagram Card id) |
 
-`:format` is one of `png`, `svg`, `pdf`, `md`, `canvas`, `mmd`, `excalidraw`.
-Unknown formats return `400 invalid`; unknown Boards or Gardens return `404 not_found`.
-Responses are attachments with `content-disposition` set to the file name below.
+Board and Garden routes accept `png`, `svg`, `pdf`, `md`, `canvas`, `mmd`,
+`excalidraw`, `drawio`, `vsdx`, `pptx`. Diagram routes accept `drawio`, `vsdx`
+and `pptx`. Unknown formats return `400 invalid`; unknown Boards, Gardens or
+Diagrams return `404 not_found`. Responses are attachments with
+`content-disposition` set to the file name below.
 
 The UI **Export** menu in the top bar offers every format for the active Board
-("This board") and for the whole Garden ("Whole garden").
+("This board") and for the whole Garden ("Whole garden"). Every Diagram toolbar
+also has a small **Export diagram** group for `draw.io`, `Visio` and `PowerPoint`.
 
 ## Formats and file names
 
@@ -35,6 +39,13 @@ Board slugs and Garden slugs are lowercase ASCII with hyphens; ids contribute th
 | JSON Canvas | `<board-slug>-<boardId8>.canvas` | `<garden-slug>.canvas` | JSON Canvas `{ nodes, edges }` |
 | Mermaid | `<board-slug>-<boardId8>-mmd.zip` | `<garden-slug>-mmd.zip` | Store-only ZIP with one `.mmd` file per diagram |
 | Excalidraw | `<board-slug>-<boardId8>.excalidraw` | `<garden-slug>.excalidraw` | Excalidraw scene JSON (`type: "excalidraw"`, `version: 2`) |
+| draw.io | `<board-slug>-<boardId8>.drawio` | `<garden-slug>.drawio` | Editable draw.io XML (`mxfile`), one diagram page per Board |
+| Visio | `<board-slug>-<boardId8>.vsdx` | `<garden-slug>.vsdx` | VSDX package with one rendered PNG image per Board |
+| PowerPoint | `<board-slug>-<boardId8>.pptx` | `<garden-slug>.pptx` | PPTX package with one rendered PNG image per Board slide |
+
+Diagram exports are named
+`<board-slug>-<boardId8>-<diagram-slug>-<diagramId8>.<ext>` and contain one page
+or slide for the Diagram.
 
 `.mmd` entries are named `<board-slug>-<boardId8>-<diagram-slug>-<diagramId8>.mmd` for a
 Board export and `<garden-slug>-<board-slug>-<boardId8>-<diagram-slug>-<diagramId8>.mmd`
@@ -100,3 +111,38 @@ Top-level `{ type: "excalidraw", version: 2, source, elements, appState, files }
   `rectangle` per Board with the Board id.
 - `seed` and `versionNonce` are derived from ids and `updated` is a fixed timestamp, so
   repeated exports are identical.
+
+### draw.io (`.drawio`)
+
+Uncompressed draw.io XML with `<mxfile>` / `<diagram>` / `<mxGraphModel>` / `<mxCell>`.
+Board exports have one page; Garden exports have one page per Board named
+`SPACE / Board title`. Cells are editable shapes and connectors with stable ids:
+
+- Cards are vertex cells with the Card id, geometry from Board coordinates, text,
+  chart table, media reference or Portal target as the label, and card colours.
+  Frames are dashed container cells with the Frame Card id.
+- Card edges are connector cells with the edge id and `source`/`target` Card ids,
+  label, solid/dashed line and arrow direction.
+- Native Diagram nodes are vertex cells with id
+  `<diagramId>-node-<nodeId>` and `data-node-id`; box, diamond, pill, cylinder,
+  document and cloud map to draw.io shape styles, icon nodes are labelled tiles with
+  `data-node-icon`, groups/legends/notes are editable shapes, and theme preset colours
+  plus per-node/edge overrides become `fillColor`/`strokeColor`/`fontColor`.
+- Diagram connectors are cells with id `<diagramId>-edge-<edgeId>` and
+  `source`/`target` pointing at the node cells, with label, solid/dashed style,
+  arrow direction (`orthogonalEdgeStyle` for elbow, straight for straight,
+  `curved=1` for arc) and elbow waypoints.
+- GIF Decorations are embedded as single-frame PNG image cells
+  (`<diagramId>-deco-node-<nodeId>` / `<diagramId>-deco-edge-<edgeId>`).
+- Read-only Mermaid Diagrams (sequence, ER, BPMN, class) are labelled editable text
+  cells containing the Mermaid source; no editable-shape claim is made for them.
+
+### Visio (`.vsdx`) and PowerPoint (`.pptx`)
+
+Both are OPC/OOXML ZIP packages containing rendered images, not editable shapes.
+Each Board (or Diagram) becomes one page (Visio) or slide (PowerPoint) with an
+embedded PNG produced by the same ticket-21 static renderers as PNG exports, so
+Charts, icons, themes, diagrams, Frames, media placeholders and first-frame GIF
+Decorations are included. GIF bytes are never embedded raw. Packages include
+content types, relationships, page/slide XML, master/layout/theme parts for PPTX,
+and deterministic fixed metadata; repeated exports are byte-identical.

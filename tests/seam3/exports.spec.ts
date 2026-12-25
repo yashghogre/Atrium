@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import {
+  assertWellFormedXml,
+  readZipEntries,
+  zipEntryBytes,
+  zipEntryText,
+} from "../helpers/office";
 import { type OpenResult, REPO_ROOT, TestWorkspace } from "../helpers/workspace";
 
 let ws: TestWorkspace;
@@ -358,4 +364,114 @@ test("downloads every export format for a board and the whole garden from the Ex
   };
   expect(gardenCanvasJson.nodes.find((node) => node.id === seeded.mapBoardId)?.type).toBe("group");
   expect(gardenCanvasJson.nodes.find((node) => node.id === seeded.workBoardId)?.type).toBe("group");
+});
+
+test("downloads draw.io, Visio and PowerPoint exports for a board, garden and diagram from the UI", async ({
+  page,
+}) => {
+  const seeded = await seedGarden();
+  await page.goto(seeded.open.url.toString());
+  await expect(page.getByRole("article", { name: /Sticky note card: Export me/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+
+  // Board draw.io: editable XML with cards, diagram shapes and connected connectors.
+  const drawio = await downloadFromMenu(page, "board", "draw.io");
+  expect(drawio.filename).toMatch(/^[a-z0-9-]+\.drawio$/);
+  const drawioText = drawio.bytes.toString("utf8");
+  assertWellFormedXml(drawioText, "UI board drawio");
+  expect(drawioText).toContain("<mxfile");
+  expect(drawioText).toContain("<mxGraphModel");
+  expect(drawioText).toContain(seeded.cardIds.sticky);
+  expect(drawioText).toContain(seeded.cardIds.chart);
+  expect(drawioText).toContain("Export me");
+  expect(drawioText).toContain("Plan: 4");
+  expect(drawioText).toContain(`${seeded.diagramId}-node-n1`);
+  expect(drawioText).toContain(`${seeded.diagramId}-node-n2`);
+  expect(drawioText).toContain(`${seeded.diagramId}-edge-e1`);
+  expect(drawioText).toContain('value="queries"');
+  expect(drawioText).toContain(`source="${seeded.diagramId}-node-n1"`);
+  expect(drawioText).toContain(`target="${seeded.diagramId}-node-n2"`);
+  expect(drawioText).not.toContain("GIF89a");
+
+  // Board Visio: OPC package with one rendered PNG page.
+  const vsdx = await downloadFromMenu(page, "board", "Visio");
+  expect(vsdx.filename).toMatch(/^[a-z0-9-]+\.vsdx$/);
+  expect(Array.from(vsdx.bytes.subarray(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
+  const vsdxEntries = readZipEntries(new Uint8Array(vsdx.bytes));
+  const vsdxNames = vsdxEntries.map((entry) => entry.filename);
+  expect(vsdxNames).toContain("[Content_Types].xml");
+  expect(vsdxNames).toContain("visio/pages/pages.xml");
+  expect(vsdxNames).toContain("visio/pages/page1.xml");
+  expect(vsdxNames).toContain("visio/media/image1.png");
+  expect(zipEntryText(vsdxEntries, "visio/pages/page1.xml")).toContain('Type="Foreign"');
+  const vsdxMedia = zipEntryBytes(vsdxEntries, "visio/media/image1.png");
+  expect(Array.from(vsdxMedia.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(vsdxMedia.length).toBeGreaterThan(3000);
+  expect(Buffer.from(vsdxMedia).includes(Buffer.from("GIF89a"))).toBe(false);
+
+  // Board PowerPoint: OOXML package with one rendered PNG slide.
+  const pptx = await downloadFromMenu(page, "board", "PowerPoint");
+  expect(pptx.filename).toMatch(/^[a-z0-9-]+\.pptx$/);
+  expect(Array.from(pptx.bytes.subarray(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
+  const pptxEntries = readZipEntries(new Uint8Array(pptx.bytes));
+  const pptxNames = pptxEntries.map((entry) => entry.filename);
+  expect(pptxNames).toContain("[Content_Types].xml");
+  expect(pptxNames).toContain("ppt/presentation.xml");
+  expect(pptxNames).toContain("ppt/slides/slide1.xml");
+  expect(pptxNames).toContain("ppt/theme/theme1.xml");
+  expect(pptxNames).toContain("ppt/media/image1.png");
+  expect(zipEntryText(pptxEntries, "ppt/slides/slide1.xml")).toContain("<p:pic>");
+  const pptxMedia = zipEntryBytes(pptxEntries, "ppt/media/image1.png");
+  expect(Array.from(pptxMedia.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(pptxMedia.length).toBeGreaterThan(3000);
+  expect(Buffer.from(pptxMedia).includes(Buffer.from("GIF89a"))).toBe(false);
+
+  // Whole-Garden Office exports: one page/slide per Board.
+  const gardenDrawio = await downloadFromMenu(page, "garden", "draw.io");
+  expect(gardenDrawio.filename).toBe("export-ui-garden.drawio");
+  const gardenDrawioText = gardenDrawio.bytes.toString("utf8");
+  assertWellFormedXml(gardenDrawioText, "UI garden drawio");
+  expect((gardenDrawioText.match(/<diagram\b/g) ?? []).length).toBe(3);
+  expect(gardenDrawioText).toContain("Export me");
+  expect(gardenDrawioText).toContain("Roadmap note");
+  expect(gardenDrawioText).toContain("Plan heading");
+  expect(gardenDrawioText).toContain("WORK / Plan board");
+
+  const gardenVsdx = await downloadFromMenu(page, "garden", "Visio");
+  expect(gardenVsdx.filename).toBe("export-ui-garden.vsdx");
+  const gardenVsdxEntries = readZipEntries(new Uint8Array(gardenVsdx.bytes));
+  expect(
+    (zipEntryText(gardenVsdxEntries, "visio/pages/pages.xml").match(/<Page\b/g) ?? []).length,
+  ).toBe(3);
+  for (let index = 1; index <= 3; index += 1) {
+    const media = zipEntryBytes(gardenVsdxEntries, `visio/media/image${index}.png`);
+    expect(Array.from(media.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(media.length).toBeGreaterThan(2000);
+  }
+
+  const gardenPptx = await downloadFromMenu(page, "garden", "PowerPoint");
+  expect(gardenPptx.filename).toBe("export-ui-garden.pptx");
+  const gardenPptxEntries = readZipEntries(new Uint8Array(gardenPptx.bytes));
+  expect(
+    (zipEntryText(gardenPptxEntries, "ppt/presentation.xml").match(/<p:sldId\b/g) ?? []).length,
+  ).toBe(3);
+  for (let index = 1; index <= 3; index += 1) {
+    const media = zipEntryBytes(gardenPptxEntries, `ppt/media/image${index}.png`);
+    expect(Array.from(media.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(media.length).toBeGreaterThan(2000);
+  }
+
+  // Diagram toolbar affordance downloads the Diagram-only draw.io file.
+  const [diagramDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export diagram as draw.io" }).click(),
+  ]);
+  const diagramPath = await diagramDownload.path();
+  if (!diagramPath) throw new Error("Expected a downloaded diagram file path");
+  const diagramDrawioText = readFileSync(diagramPath, "utf8");
+  assertWellFormedXml(diagramDrawioText, "UI diagram drawio");
+  expect(diagramDownload.suggestedFilename()).toMatch(/^[a-z0-9-]+\.drawio$/);
+  expect(diagramDrawioText).toContain(`${seeded.diagramId}-node-n1`);
+  expect(diagramDrawioText).toContain(`${seeded.diagramId}-edge-e1`);
+  expect(diagramDrawioText).not.toContain(seeded.cardIds.sticky);
 });

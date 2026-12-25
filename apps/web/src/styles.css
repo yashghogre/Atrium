@@ -3148,6 +3148,16 @@ button {
   flex: none;
 }
 
+.diagramExport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  margin: 0 0 0 auto;
+  padding: 0;
+  min-width: 0;
+}
+
 .diagramTool,
 .diagramDanger {
   border: 1px solid #2e3a4f;

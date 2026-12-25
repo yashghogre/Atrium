@@ -2,6 +2,13 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gifFirstFramePng } from "../../packages/core/src/diagramRender";
+import {
+  assertWellFormedXml,
+  parseMxCells,
+  readZipEntries,
+  zipEntryBytes,
+  zipEntryText,
+} from "../helpers/office";
 import { type OpenResult, REPO_ROOT, TestWorkspace } from "../helpers/workspace";
 
 const HEART_GIF = new Uint8Array(
@@ -147,6 +154,33 @@ function canvasAtrium(node: Record<string, unknown> | undefined): Record<string,
 function pngDimensions(bytes: Uint8Array): { width: number; height: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+function cellMap(xml: string): Map<string, { attrs: Record<string, string>; inner: string }> {
+  const map = new Map<string, { attrs: Record<string, string>; inner: string }>();
+  for (const cell of parseMxCells(xml)) {
+    const id = cell.attrs.id;
+    if (id) map.set(id, cell);
+  }
+  return map;
+}
+
+function expectPngMedia(bytes: Uint8Array, minWidth = 100): void {
+  expect(Array.from(bytes.subarray(0, 8))).toEqual(PNG_SIGNATURE);
+  expect(bytes.length).toBeGreaterThan(2000);
+  const dims = pngDimensions(bytes);
+  expect(dims.width).toBeGreaterThan(minWidth);
+  expect(dims.height).toBeGreaterThan(80);
+  expect(Buffer.from(bytes).includes(Buffer.from("GIF89a"))).toBe(false);
+  expect(Buffer.from(bytes).includes(Buffer.from("GIF87a"))).toBe(false);
+}
+
+function expectWellFormedEntries(entries: ReturnType<typeof readZipEntries>): void {
+  for (const entry of entries) {
+    if (entry.filename.endsWith(".xml") || entry.filename.endsWith(".rels")) {
+      assertWellFormedXml(decode(entry.data), entry.filename);
+    }
+  }
 }
 
 function zipEntries(
@@ -1053,7 +1087,18 @@ test("exports stay read-only in read-only Gardens, never touch Temporary Boards 
   );
 
   // Every format works while the Garden is read-only (GET only).
-  for (const format of ["png", "svg", "pdf", "md", "canvas", "mmd", "excalidraw"]) {
+  for (const format of [
+    "png",
+    "svg",
+    "pdf",
+    "md",
+    "canvas",
+    "mmd",
+    "excalidraw",
+    "drawio",
+    "vsdx",
+    "pptx",
+  ]) {
     const gardenExport = await fetchBinary(
       open,
       `/api/gardens/${fixture.gardenId}/export/${format}`,
@@ -1066,6 +1111,14 @@ test("exports stay read-only in read-only Gardens, never touch Temporary Boards 
     );
     expect(boardExport.status, `Board ${format}`).toBe(200);
     expect(boardExport.bytes.length).toBeGreaterThan(0);
+  }
+  for (const format of ["drawio", "vsdx", "pptx"]) {
+    const diagramExport = await fetchBinary(
+      open,
+      `/api/diagrams/${fixture.mapDiagramId}/export/${format}`,
+    );
+    expect(diagramExport.status, `Diagram ${format}`).toBe(200);
+    expect(diagramExport.bytes.length).toBeGreaterThan(0);
   }
 
   // Exports add no change rows, bump no revisions, and do not touch Temporary Boards.
@@ -1122,4 +1175,422 @@ test("exports stay read-only in read-only Gardens, never touch Temporary Boards 
     `http://127.0.0.1:${open.port}/api/gardens/${fixture.gardenId}/export/svg`,
   );
   expect(unauthenticated.status).toBe(401);
+});
+
+test("exports editable draw.io XML with shapes, connectors, labels, styles and routing for Boards, Gardens and diagrams", async () => {
+  const fixture = await seedGarden();
+  const { open } = fixture;
+  const boardPrefix = `/api/boards/${fixture.mapBoard.id}/export`;
+  const gardenPrefix = `/api/gardens/${fixture.gardenId}/export`;
+
+  const boardRes = await fetchBinary(open, `${boardPrefix}/drawio`);
+  expect(boardRes.status).toBe(200);
+  expect(boardRes.headers.get("content-type")).toContain("application/xml");
+  expect(boardRes.headers.get("content-disposition")).toContain(".drawio");
+  const boardXml = decode(boardRes.bytes);
+  assertWellFormedXml(boardXml, "board drawio");
+  expect(boardXml.startsWith('<?xml version="1.0"')).toBe(true);
+  expect(boardXml).toContain("<mxfile");
+  expect(boardXml).toContain("<mxGraphModel");
+  expect((boardXml.match(/<diagram\b/g) ?? []).length).toBe(1);
+  const cells = cellMap(boardXml);
+  expect(new Set(cells.keys()).size).toBe(parseMxCells(boardXml).length);
+
+  // Cards and Frames are editable vertex shapes with stable ids and geometry.
+  const frame = cells.get(fixture.frameId);
+  expect(frame?.attrs.vertex).toBe("1");
+  expect(frame?.attrs.value).toBe("Launch frame");
+  expect(frame?.attrs.style).toContain("dashed=1");
+  expect(frame?.inner).toContain('width="560"');
+  const sticky = cells.get(fixture.cardIds.sticky);
+  expect(sticky?.attrs.vertex).toBe("1");
+  expect(sticky?.attrs.value).toBe("Ship export panel");
+  expect(sticky?.inner).toContain('width="240"');
+  expect(sticky?.inner).toContain('height="170"');
+  const chart = cells.get(fixture.cardIds.chart);
+  expect(chart?.attrs.value).toContain("BAR CHART");
+  expect(chart?.attrs.value).toContain("Plan: 4");
+  expect(chart?.attrs.value).toContain("Build: 7");
+  const portal = cells.get(fixture.cardIds.portal);
+  expect(portal?.attrs.value).toContain("See delivery plan");
+  expect(portal?.attrs.value).toContain("Open board → Delivery plan");
+  const voice = cells.get(fixture.cardIds.voice);
+  expect(voice?.attrs.value).toContain("VOICE");
+  expect(voice?.attrs.value).toContain("note.ogg");
+  expect(voice?.attrs.value).toContain(`asset ${fixture.assets.voice.id}`);
+
+  // Card edges are connectors with source/target Card ids, labels and arrow direction.
+  const cardEdge = cells.get(fixture.edgeId);
+  expect(cardEdge?.attrs.edge).toBe("1");
+  expect(cardEdge?.attrs.source).toBe(fixture.cardIds.sticky);
+  expect(cardEdge?.attrs.target).toBe(fixture.cardIds.chart);
+  expect(cardEdge?.attrs.value).toBe("tracked by");
+  expect(cardEdge?.attrs.style).toContain("endArrow=classic");
+
+  // Native diagram nodes map to editable shapes with stable ids, labels and theme colours.
+  for (const nodeId of ["g1", "n1", "n2", "n3", "l1", "t1"]) {
+    const cell = cells.get(`${fixture.mapDiagramId}-node-${nodeId}`);
+    expect(cell?.attrs.vertex, nodeId).toBe("1");
+    expect(cell?.attrs["data-node-id"]).toBe(nodeId);
+    expect(cell?.inner).toContain("<mxGeometry");
+  }
+  const group = cells.get(`${fixture.mapDiagramId}-node-g1`);
+  expect(group?.attrs.value).toBe("Backend");
+  expect(group?.attrs.style).toContain("dashed=1");
+  const api = cells.get(`${fixture.mapDiagramId}-node-n1`);
+  expect(api?.attrs.value).toBe("API");
+  expect(api?.attrs.style).toContain("fillColor=#fce7f3");
+  expect(api?.attrs.style).toContain("strokeColor=#db2777");
+  expect(api?.attrs.style).toContain("fontColor=#500724");
+  const database = cells.get(`${fixture.mapDiagramId}-node-n2`);
+  expect(database?.attrs.value).toBe("Database");
+  expect(database?.attrs["data-node-icon"]).toBe("logos:postgres");
+  expect(database?.attrs.style).toContain("fillColor=#ffffff");
+  const queue = cells.get(`${fixture.mapDiagramId}-node-n3`);
+  expect(queue?.attrs.value).toBe("Queue");
+  expect(queue?.attrs.style).toContain("shape=cloud");
+  expect(queue?.attrs.style).toContain("strokeColor=#db2777");
+  expect(queue?.attrs["data-gif-placement"]).toBe("background");
+  const legend = cells.get(`${fixture.mapDiagramId}-node-l1`);
+  expect(legend?.attrs.value).toContain("Legend");
+  expect(legend?.attrs.value).toContain("• Service");
+  const note = cells.get(`${fixture.mapDiagramId}-node-t1`);
+  expect(note?.attrs.value).toContain("Keep exports read-only");
+
+  // Diagram connectors keep source/target connectivity, labels, line style, arrows and routing.
+  const arcEdge = cells.get(`${fixture.mapDiagramId}-edge-e1`);
+  expect(arcEdge?.attrs.edge).toBe("1");
+  expect(arcEdge?.attrs.source).toBe(`${fixture.mapDiagramId}-node-n1`);
+  expect(arcEdge?.attrs.target).toBe(`${fixture.mapDiagramId}-node-n2`);
+  expect(arcEdge?.attrs.value).toBe("queries");
+  expect(arcEdge?.attrs.style).toContain("curved=1");
+  expect(arcEdge?.attrs.style).toContain("dashed=1");
+  expect(arcEdge?.attrs.style).toContain("startArrow=classic");
+  expect(arcEdge?.attrs.style).toContain("endArrow=classic");
+  expect(arcEdge?.attrs.style).toContain("strokeColor=#60a5fa");
+  expect(arcEdge?.attrs.style).toContain("strokeWidth=3");
+  expect(arcEdge?.attrs["data-edge-routing"]).toBe("arc");
+  const elbowEdge = cells.get(`${fixture.mapDiagramId}-edge-e2`);
+  expect(elbowEdge?.attrs.source).toBe(`${fixture.mapDiagramId}-node-n2`);
+  expect(elbowEdge?.attrs.target).toBe(`${fixture.mapDiagramId}-node-n3`);
+  expect(elbowEdge?.attrs.value).toBe("writes");
+  expect(elbowEdge?.attrs.style).toContain("edgeStyle=orthogonalEdgeStyle");
+  expect(elbowEdge?.attrs.style).toContain("startArrow=none");
+  expect(elbowEdge?.attrs.style).toContain("endArrow=classic");
+  expect(elbowEdge?.inner).toContain('<Array as="points">');
+  expect(elbowEdge?.inner).toContain("<mxPoint");
+
+  // GIF Decorations embed the first frame as PNG, never raw GIF bytes.
+  const heartFrame = gifFirstFramePng(HEART_GIF);
+  if (!heartFrame) throw new Error("Expected heart first frame");
+  const heartBase64 = Buffer.from(heartFrame.png).toString("base64");
+  expect(boardXml).toContain(`data:image/png,${heartBase64}`);
+  expect(boardXml).not.toContain("GIF89a");
+  expect(boardXml).not.toContain("data:image/gif");
+  expect(cells.has(`${fixture.mapDiagramId}-deco-node-n3`)).toBe(true);
+  expect(cells.has(`${fixture.mapDiagramId}-deco-edge-e2`)).toBe(true);
+
+  // Deterministic output.
+  const boardAgain = decode((await fetchBinary(open, `${boardPrefix}/drawio`)).bytes);
+  expect(boardAgain).toBe(boardXml);
+
+  // Garden export: one page per Board, including read-only Mermaid source as labelled text.
+  const gardenRes = await fetchBinary(open, `${gardenPrefix}/drawio`);
+  expect(gardenRes.status).toBe(200);
+  expect(gardenRes.headers.get("content-disposition")).toContain(".drawio");
+  const gardenXml = decode(gardenRes.bytes);
+  assertWellFormedXml(gardenXml, "garden drawio");
+  expect((gardenXml.match(/<diagram\b/g) ?? []).length).toBe(3);
+  expect(gardenXml).toContain('name="MAP / ');
+  expect(gardenXml).toContain('name="WORK / Delivery plan"');
+  const gardenCells = cellMap(gardenXml);
+  for (const id of [
+    fixture.cardIds.heading,
+    fixture.cardIds.code,
+    fixture.cardIds.table,
+    fixture.cardIds.lineChart,
+    fixture.cardIds.pieChart,
+    `${fixture.workDiagramId}-node-d1`,
+    `${fixture.workDiagramId}-node-d2`,
+    `${fixture.workDiagramId}-edge-f1`,
+  ]) {
+    expect(gardenCells.has(id), id).toBe(true);
+  }
+  expect(gardenCells.get(fixture.cardIds.code)?.attrs.value).toBe("const answer = 42;");
+  expect(gardenCells.get(fixture.cardIds.lineChart)?.attrs.value).toContain("LINE CHART");
+  expect(gardenCells.get(fixture.cardIds.pieChart)?.attrs.value).toContain("PIE CHART");
+  expect(gardenCells.get(`${fixture.workDiagramId}-node-d1`)?.attrs.style).toContain(
+    "shape=cylinder3",
+  );
+  expect(gardenCells.get(`${fixture.workDiagramId}-node-d2`)?.attrs.style).toContain(
+    "shape=document",
+  );
+  const deployEdge = gardenCells.get(`${fixture.workDiagramId}-edge-f1`);
+  expect(deployEdge?.attrs.source).toBe(`${fixture.workDiagramId}-node-d1`);
+  expect(deployEdge?.attrs.target).toBe(`${fixture.workDiagramId}-node-d2`);
+  expect(deployEdge?.attrs.value).toBe("publishes");
+  const sequenceCell = [...gardenCells.values()].find((cell) =>
+    (cell.attrs.value ?? "").includes("sequenceDiagram"),
+  );
+  expect(sequenceCell?.attrs.value).toContain("Alice->>Bob: Hello");
+  expect(sequenceCell?.attrs.value).toContain("Bob-->>Alice: Hi");
+
+  // Diagram target: one page with the same stable node/edge ids and normalized geometry.
+  const diagramRes = await fetchBinary(open, `/api/diagrams/${fixture.mapDiagramId}/export/drawio`);
+  expect(diagramRes.status).toBe(200);
+  expect(diagramRes.headers.get("content-type")).toContain("application/xml");
+  expect(diagramRes.headers.get("content-disposition")).toContain(".drawio");
+  expect(diagramRes.headers.get("content-disposition")).toContain("export-flow");
+  const diagramXml = decode(diagramRes.bytes);
+  assertWellFormedXml(diagramXml, "diagram drawio");
+  expect((diagramXml.match(/<diagram\b/g) ?? []).length).toBe(1);
+  const diagramCells = cellMap(diagramXml);
+  for (const nodeId of ["g1", "n1", "n2", "n3", "l1", "t1"]) {
+    expect(diagramCells.has(`${fixture.mapDiagramId}-node-${nodeId}`), nodeId).toBe(true);
+  }
+  expect(diagramCells.has(fixture.cardIds.sticky)).toBe(false);
+  const diagramApi = diagramCells.get(`${fixture.mapDiagramId}-node-n1`);
+  expect(diagramApi?.inner).toContain('<mxGeometry x="60" y="100" width="140" height="52"');
+  const diagramEdge = diagramCells.get(`${fixture.mapDiagramId}-edge-e1`);
+  expect(diagramEdge?.attrs.source).toBe(`${fixture.mapDiagramId}-node-n1`);
+  expect(diagramEdge?.attrs.target).toBe(`${fixture.mapDiagramId}-node-n2`);
+  expect(
+    decode((await fetchBinary(open, `/api/diagrams/${fixture.mapDiagramId}/export/drawio`)).bytes),
+  ).toBe(diagramXml);
+
+  const sequenceRes = await fetchBinary(
+    open,
+    `/api/diagrams/${fixture.sequenceDiagramId}/export/drawio`,
+  );
+  expect(sequenceRes.status).toBe(200);
+  const sequenceXml = decode(sequenceRes.bytes);
+  assertWellFormedXml(sequenceXml, "sequence diagram drawio");
+  expect(sequenceXml).toContain("sequenceDiagram");
+  expect(sequenceXml).toContain("Alice-&gt;&gt;Bob: Hello");
+
+  // Structured errors for bad diagram formats/targets/methods and missing auth.
+  const badFormat = await fetchBinary(open, `/api/diagrams/${fixture.mapDiagramId}/export/png`);
+  expect(badFormat.status).toBe(400);
+  expect(JSON.parse(decode(badFormat.bytes)).error.code).toBe("invalid");
+  expect(JSON.parse(decode(badFormat.bytes)).error.message).toContain("drawio");
+  const missingDiagram = await fetchBinary(open, "/api/diagrams/not-a-diagram/export/drawio");
+  expect(missingDiagram.status).toBe(404);
+  expect(JSON.parse(decode(missingDiagram.bytes)).error.code).toBe("not_found");
+  const wrongMethod = await ws.api<ErrorBody>(
+    open,
+    `/api/diagrams/${fixture.mapDiagramId}/export/drawio`,
+    { method: "POST", body: {} },
+  );
+  expect(wrongMethod.status).toBe(405);
+  expect(wrongMethod.body.error.code).toBe("method_not_allowed");
+  const unauthenticated = await fetch(
+    `http://127.0.0.1:${open.port}/api/diagrams/${fixture.mapDiagramId}/export/drawio`,
+  );
+  expect(unauthenticated.status).toBe(401);
+});
+
+test("exports Visio and PowerPoint packages with rendered single-frame PNG pages for Boards, Gardens and diagrams", async () => {
+  const fixture = await seedGarden();
+  const { open } = fixture;
+  const boardPrefix = `/api/boards/${fixture.mapBoard.id}/export`;
+  const gardenPrefix = `/api/gardens/${fixture.gardenId}/export`;
+
+  // Visio Board: valid OPC package, one page, embedded rendered PNG.
+  const vsdxRes = await fetchBinary(open, `${boardPrefix}/vsdx`);
+  expect(vsdxRes.status).toBe(200);
+  expect(vsdxRes.headers.get("content-type")).toBe("application/vnd.ms-visio.drawing");
+  expect(vsdxRes.headers.get("content-disposition")).toContain(".vsdx");
+  const vsdxEntries = readZipEntries(vsdxRes.bytes);
+  const vsdxNames = new Set(vsdxEntries.map((entry) => entry.filename));
+  for (const name of [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "docProps/core.xml",
+    "docProps/app.xml",
+    "visio/document.xml",
+    "visio/_rels/document.xml.rels",
+    "visio/windows.xml",
+    "visio/pages/pages.xml",
+    "visio/pages/_rels/pages.xml.rels",
+    "visio/pages/page1.xml",
+    "visio/pages/_rels/page1.xml.rels",
+    "visio/media/image1.png",
+  ]) {
+    expect(vsdxNames.has(name), name).toBe(true);
+  }
+  expectWellFormedEntries(vsdxEntries);
+  const vsdxTypes = zipEntryText(vsdxEntries, "[Content_Types].xml");
+  expect(vsdxTypes).toContain('ContentType="application/vnd.ms-visio.drawing.main+xml"');
+  expect(vsdxTypes).toContain('ContentType="application/vnd.ms-visio.pages+xml"');
+  expect(vsdxTypes).toContain('PartName="/visio/pages/page1.xml"');
+  expect(vsdxTypes).toContain('ContentType="application/vnd.ms-visio.page+xml"');
+  expect(vsdxTypes).toContain('Extension="png"');
+  const vsdxPages = zipEntryText(vsdxEntries, "visio/pages/pages.xml");
+  expect((vsdxPages.match(/<Page\b/g) ?? []).length).toBe(1);
+  expect(vsdxPages).toContain('r:id="rId1"');
+  expect(zipEntryText(vsdxEntries, "visio/pages/_rels/pages.xml.rels")).toContain(
+    'Target="page1.xml"',
+  );
+  const vsdxPage = zipEntryText(vsdxEntries, "visio/pages/page1.xml");
+  expect(vsdxPage).toContain('Type="Foreign"');
+  expect(vsdxPage).toContain("<ForeignData");
+  expect(vsdxPage).toContain('<Rel r:id="rId1"/>');
+  expect(zipEntryText(vsdxEntries, "visio/pages/_rels/page1.xml.rels")).toContain(
+    'Target="../media/image1.png"',
+  );
+  const vsdxMedia = zipEntryBytes(vsdxEntries, "visio/media/image1.png");
+  expectPngMedia(vsdxMedia, 480);
+  expect(pngDimensions(vsdxMedia).height).toBeGreaterThan(320);
+  const vsdxAgain = await fetchBinary(open, `${boardPrefix}/vsdx`);
+  expect(Buffer.compare(Buffer.from(vsdxRes.bytes), Buffer.from(vsdxAgain.bytes))).toBe(0);
+
+  // PowerPoint Board: valid OOXML package, one slide, embedded rendered PNG.
+  const pptxRes = await fetchBinary(open, `${boardPrefix}/pptx`);
+  expect(pptxRes.status).toBe(200);
+  expect(pptxRes.headers.get("content-type")).toBe(
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  );
+  expect(pptxRes.headers.get("content-disposition")).toContain(".pptx");
+  const pptxEntries = readZipEntries(pptxRes.bytes);
+  const pptxNames = new Set(pptxEntries.map((entry) => entry.filename));
+  for (const name of [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "docProps/core.xml",
+    "docProps/app.xml",
+    "ppt/presentation.xml",
+    "ppt/_rels/presentation.xml.rels",
+    "ppt/slides/slide1.xml",
+    "ppt/slides/_rels/slide1.xml.rels",
+    "ppt/slideMasters/slideMaster1.xml",
+    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+    "ppt/slideLayouts/slideLayout1.xml",
+    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+    "ppt/theme/theme1.xml",
+    "ppt/media/image1.png",
+  ]) {
+    expect(pptxNames.has(name), name).toBe(true);
+  }
+  expectWellFormedEntries(pptxEntries);
+  const pptxTypes = zipEntryText(pptxEntries, "[Content_Types].xml");
+  expect(pptxTypes).toContain(
+    'ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"',
+  );
+  expect(pptxTypes).toContain(
+    'ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"',
+  );
+  expect(pptxTypes).toContain(
+    'ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"',
+  );
+  expect(pptxTypes).toContain(
+    'ContentType="application/vnd.openxmlformats-officedocument.theme+xml"',
+  );
+  expect(pptxTypes).toContain('PartName="/ppt/slides/slide1.xml"');
+  expect(pptxTypes).toContain(
+    'ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"',
+  );
+  const presentation = zipEntryText(pptxEntries, "ppt/presentation.xml");
+  expect((presentation.match(/<p:sldId\b/g) ?? []).length).toBe(1);
+  expect(presentation).toContain('r:id="rId2"');
+  expect(presentation).toContain('<p:sldSz cx="12192000" cy="6858000"/>');
+  const presentationRels = zipEntryText(pptxEntries, "ppt/_rels/presentation.xml.rels");
+  expect(presentationRels).toContain('Target="slideMasters/slideMaster1.xml"');
+  expect(presentationRels).toContain('Target="slides/slide1.xml"');
+  const slide = zipEntryText(pptxEntries, "ppt/slides/slide1.xml");
+  expect(slide).toContain("<p:pic>");
+  expect(slide).toContain('r:embed="rId2"');
+  const slideRels = zipEntryText(pptxEntries, "ppt/slides/_rels/slide1.xml.rels");
+  expect(slideRels).toContain('Target="../slideLayouts/slideLayout1.xml"');
+  expect(slideRels).toContain('Target="../media/image1.png"');
+  const pptxMedia = zipEntryBytes(pptxEntries, "ppt/media/image1.png");
+  expectPngMedia(pptxMedia, 480);
+  const pptxAgain = await fetchBinary(open, `${boardPrefix}/pptx`);
+  expect(Buffer.compare(Buffer.from(pptxRes.bytes), Buffer.from(pptxAgain.bytes))).toBe(0);
+
+  // Garden Visio: one page per Board (Map, Work, Inbox) with its own rendered PNG.
+  const gardenVsdxRes = await fetchBinary(open, `${gardenPrefix}/vsdx`);
+  expect(gardenVsdxRes.status).toBe(200);
+  const gardenVsdx = readZipEntries(gardenVsdxRes.bytes);
+  expectWellFormedEntries(gardenVsdx);
+  const gardenVsdxPages = zipEntryText(gardenVsdx, "visio/pages/pages.xml");
+  expect((gardenVsdxPages.match(/<Page\b/g) ?? []).length).toBe(3);
+  const gardenPagesRels = zipEntryText(gardenVsdx, "visio/pages/_rels/pages.xml.rels");
+  for (let index = 1; index <= 3; index += 1) {
+    expect(gardenPagesRels).toContain(`Target="page${index}.xml"`);
+    expect(zipEntryText(gardenVsdx, `visio/pages/page${index}.xml`)).toContain('Type="Foreign"');
+    expect(zipEntryText(gardenVsdx, `visio/pages/_rels/page${index}.xml.rels`)).toContain(
+      `Target="../media/image${index}.png"`,
+    );
+    expectPngMedia(zipEntryBytes(gardenVsdx, `visio/media/image${index}.png`), 100);
+  }
+  expect(zipEntryText(gardenVsdx, "[Content_Types].xml")).toContain(
+    'PartName="/visio/pages/page3.xml"',
+  );
+
+  // Garden PowerPoint: one slide per Board with its own rendered PNG.
+  const gardenPptxRes = await fetchBinary(open, `${gardenPrefix}/pptx`);
+  expect(gardenPptxRes.status).toBe(200);
+  const gardenPptx = readZipEntries(gardenPptxRes.bytes);
+  expectWellFormedEntries(gardenPptx);
+  const gardenPresentation = zipEntryText(gardenPptx, "ppt/presentation.xml");
+  expect((gardenPresentation.match(/<p:sldId\b/g) ?? []).length).toBe(3);
+  const gardenPresentationRels = zipEntryText(gardenPptx, "ppt/_rels/presentation.xml.rels");
+  for (let index = 1; index <= 3; index += 1) {
+    expect(gardenPresentationRels).toContain(`Target="slides/slide${index}.xml"`);
+    expect(zipEntryText(gardenPptx, `ppt/slides/slide${index}.xml`)).toContain("<p:pic>");
+    expect(zipEntryText(gardenPptx, `ppt/slides/_rels/slide${index}.xml.rels`)).toContain(
+      `Target="../media/image${index}.png"`,
+    );
+    expectPngMedia(zipEntryBytes(gardenPptx, `ppt/media/image${index}.png`), 100);
+  }
+  expect(zipEntryText(gardenPptx, "[Content_Types].xml")).toContain(
+    'PartName="/ppt/slides/slide3.xml"',
+  );
+
+  // Diagram targets: one page/slide with the rendered Diagram image.
+  const diagramVsdxRes = await fetchBinary(
+    open,
+    `/api/diagrams/${fixture.mapDiagramId}/export/vsdx`,
+  );
+  expect(diagramVsdxRes.status).toBe(200);
+  expect(diagramVsdxRes.headers.get("content-type")).toBe("application/vnd.ms-visio.drawing");
+  expect(diagramVsdxRes.headers.get("content-disposition")).toContain(".vsdx");
+  const diagramVsdx = readZipEntries(diagramVsdxRes.bytes);
+  expectWellFormedEntries(diagramVsdx);
+  expect((zipEntryText(diagramVsdx, "visio/pages/pages.xml").match(/<Page\b/g) ?? []).length).toBe(
+    1,
+  );
+  expectPngMedia(zipEntryBytes(diagramVsdx, "visio/media/image1.png"), 320);
+
+  const diagramPptxRes = await fetchBinary(
+    open,
+    `/api/diagrams/${fixture.mapDiagramId}/export/pptx`,
+  );
+  expect(diagramPptxRes.status).toBe(200);
+  expect(diagramPptxRes.headers.get("content-type")).toBe(
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  );
+  expect(diagramPptxRes.headers.get("content-disposition")).toContain(".pptx");
+  const diagramPptx = readZipEntries(diagramPptxRes.bytes);
+  expectWellFormedEntries(diagramPptx);
+  expect(
+    (zipEntryText(diagramPptx, "ppt/presentation.xml").match(/<p:sldId\b/g) ?? []).length,
+  ).toBe(1);
+  expectPngMedia(zipEntryBytes(diagramPptx, "ppt/media/image1.png"), 320);
+
+  // Read-only Mermaid diagram target still renders a non-empty PNG from its source panel.
+  const sequenceVsdxRes = await fetchBinary(
+    open,
+    `/api/diagrams/${fixture.sequenceDiagramId}/export/vsdx`,
+  );
+  expect(sequenceVsdxRes.status).toBe(200);
+  const sequenceVsdx = readZipEntries(sequenceVsdxRes.bytes);
+  expectPngMedia(zipEntryBytes(sequenceVsdx, "visio/media/image1.png"), 200);
+  const sequencePptxRes = await fetchBinary(
+    open,
+    `/api/diagrams/${fixture.sequenceDiagramId}/export/pptx`,
+  );
+  expect(sequencePptxRes.status).toBe(200);
+  const sequencePptx = readZipEntries(sequencePptxRes.bytes);
+  expectPngMedia(zipEntryBytes(sequencePptx, "ppt/media/image1.png"), 200);
 });

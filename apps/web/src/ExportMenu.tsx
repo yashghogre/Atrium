@@ -19,9 +19,12 @@ const FORMATS: FormatOption[] = [
   { format: "canvas", label: "JSON Canvas", hint: ".canvas", fallback: "canvas" },
   { format: "mmd", label: "Mermaid (.mmd)", hint: "zip", fallback: "mmd.zip" },
   { format: "excalidraw", label: "Excalidraw", hint: ".excalidraw", fallback: "excalidraw" },
+  { format: "drawio", label: "draw.io", hint: "editable shapes", fallback: "drawio" },
+  { format: "vsdx", label: "Visio", hint: "rendered images", fallback: "vsdx" },
+  { format: "pptx", label: "PowerPoint", hint: "rendered images", fallback: "pptx" },
 ];
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

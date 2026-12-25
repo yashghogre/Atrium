@@ -1,25 +1,40 @@
 import type { Database } from "bun:sqlite";
-import { readAssetBytes } from "../assets";
 import {
-  type BoardRenderInput,
   type GardenBoardRenderInput,
   renderBoardPng,
   renderBoardSvg,
   renderGardenPng,
   renderGardenSvg,
-  type RenderAsset,
-  type RenderDiagramRef,
 } from "../boardRender";
+import { getDiagram } from "../diagrams";
 import { collectExportSnapshot, type ExportBoard, type ExportGardenSnapshot } from "./collect";
+import { buildDiagramDrawioXml, buildDrawioXml } from "./drawio";
 import { exportExcalidraw } from "./excalidraw";
 import { exportJsonCanvas } from "./jsonCanvas";
 import { exportMarkdown } from "./markdown";
 import { buildMermaidZip, collectMermaidFiles } from "./mermaidFiles";
+import { boardRenderInput, renderBoardPngPage, renderDiagramPngPage } from "./office";
 import { buildPdfFromSvgs } from "./pdf";
-import { boardFileStem, slugify } from "./text";
+import { buildPptxPackage } from "./pptx";
+import { boardFileStem, diagramFileStem, slugify } from "./text";
+import { buildVsdxPackage } from "./vsdx";
 
-export const EXPORT_FORMATS = ["png", "svg", "pdf", "md", "canvas", "mmd", "excalidraw"] as const;
+export const EXPORT_FORMATS = [
+  "png",
+  "svg",
+  "pdf",
+  "md",
+  "canvas",
+  "mmd",
+  "excalidraw",
+  "drawio",
+  "vsdx",
+  "pptx",
+] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
+export const DIAGRAM_EXPORT_FORMATS = ["drawio", "vsdx", "pptx"] as const;
+export type DiagramExportFormat = (typeof DIAGRAM_EXPORT_FORMATS)[number];
 
 export const EXPORT_FORMAT_INFO: Record<ExportFormat, { mime: string; extension: string }> = {
   png: { mime: "image/png", extension: "png" },
@@ -29,6 +44,12 @@ export const EXPORT_FORMAT_INFO: Record<ExportFormat, { mime: string; extension:
   canvas: { mime: "application/json; charset=utf-8", extension: "canvas" },
   mmd: { mime: "application/zip", extension: "mmd.zip" },
   excalidraw: { mime: "application/json; charset=utf-8", extension: "excalidraw" },
+  drawio: { mime: "application/xml; charset=utf-8", extension: "drawio" },
+  vsdx: { mime: "application/vnd.ms-visio.drawing", extension: "vsdx" },
+  pptx: {
+    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    extension: "pptx",
+  },
 };
 
 export class ExportError extends Error {
@@ -58,53 +79,15 @@ export function parseExportFormat(raw: string): ExportFormat {
 
 const encoder = new TextEncoder();
 
-function renderAssetsForBoard(db: Database, board: ExportBoard): Map<string, RenderAsset> {
-  const assets = new Map<string, RenderAsset>();
-  for (const [assetId, meta] of board.assets) {
-    let bytes: Uint8Array = new Uint8Array(0);
-    // Only image previews need bytes; video/audio/PDF stay metadata placeholders.
-    if (meta.mime.startsWith("image/")) {
-      const found = readAssetBytes(db, assetId);
-      if (found) bytes = found.bytes;
-    }
-    assets.set(assetId, {
-      bytes,
-      mime: meta.mime,
-      filename: meta.filename,
-      durationMs: meta.duration_ms,
-    });
+function parseDiagramExportFormat(raw: string): DiagramExportFormat {
+  const format = raw.trim().toLowerCase();
+  if ((DIAGRAM_EXPORT_FORMATS as readonly string[]).includes(format)) {
+    return format as DiagramExportFormat;
   }
-  return assets;
-}
-
-function diagramsForBoard(board: ExportBoard): Map<string, RenderDiagramRef> {
-  const diagrams = new Map<string, RenderDiagramRef>();
-  for (const diagram of board.diagrams) {
-    diagrams.set(diagram.card_id, {
-      id: diagram.id,
-      graph: diagram.graph,
-      theme: diagram.theme,
-      icons: diagram.icons,
-      readOnly: diagram.read_only,
-      source: diagram.mermaid,
-      diagramType: diagram.diagram_type,
-    });
-  }
-  return diagrams;
-}
-
-function boardRenderInput(
-  db: Database,
-  board: ExportBoard,
-  boardTitles: Map<string, string>,
-): BoardRenderInput {
-  return {
-    cards: board.cards,
-    edges: board.edges,
-    diagrams: diagramsForBoard(board),
-    assets: renderAssetsForBoard(db, board),
-    boardTitles,
-  };
+  throw new ExportError(
+    "invalid",
+    `Unsupported diagram export format "${raw}". Use one of: ${DIAGRAM_EXPORT_FORMATS.join(", ")}.`,
+  );
 }
 
 function gardenRenderInput(
@@ -184,6 +167,28 @@ async function buildBoardFile(
         bytes: buildMermaidZip(files),
       };
     }
+    case "drawio":
+      return textFile(
+        `${stem}.drawio`,
+        EXPORT_FORMAT_INFO.drawio.mime,
+        buildDrawioXml(db, snapshot, "board"),
+      );
+    case "vsdx": {
+      const page = await renderBoardPngPage(db, board, snapshot.boardTitles);
+      return {
+        filename: `${stem}.vsdx`,
+        mime: EXPORT_FORMAT_INFO.vsdx.mime,
+        bytes: buildVsdxPackage([page], { title: board.info.title }),
+      };
+    }
+    case "pptx": {
+      const page = await renderBoardPngPage(db, board, snapshot.boardTitles);
+      return {
+        filename: `${stem}.pptx`,
+        mime: EXPORT_FORMAT_INFO.pptx.mime,
+        bytes: buildPptxPackage([page], { title: board.info.title }),
+      };
+    }
   }
 }
 
@@ -250,6 +255,34 @@ async function buildGardenFile(
         bytes: buildMermaidZip(files),
       };
     }
+    case "drawio":
+      return textFile(
+        `${gardenSlug}.drawio`,
+        EXPORT_FORMAT_INFO.drawio.mime,
+        buildDrawioXml(db, snapshot, "garden"),
+      );
+    case "vsdx": {
+      const pages = [];
+      for (const board of snapshot.boards) {
+        pages.push(await renderBoardPngPage(db, board, snapshot.boardTitles));
+      }
+      return {
+        filename: `${gardenSlug}.vsdx`,
+        mime: EXPORT_FORMAT_INFO.vsdx.mime,
+        bytes: buildVsdxPackage(pages, { title: garden.name }),
+      };
+    }
+    case "pptx": {
+      const pages = [];
+      for (const board of snapshot.boards) {
+        pages.push(await renderBoardPngPage(db, board, snapshot.boardTitles));
+      }
+      return {
+        filename: `${gardenSlug}.pptx`,
+        mime: EXPORT_FORMAT_INFO.pptx.mime,
+        bytes: buildPptxPackage(pages, { title: garden.name }),
+      };
+    }
   }
 }
 
@@ -277,4 +310,55 @@ export async function exportGarden(
   const snapshot = collectExportSnapshot(db, garden);
   if (!snapshot) throw new ExportError("not_found", `Garden ${garden.id} was not found.`);
   return buildGardenFile(db, garden, snapshot, format);
+}
+
+/**
+ * Export one Diagram read-only to editable draw.io XML or a rendered-image Visio/PowerPoint
+ * package. The Diagram may be identified by diagram id or Diagram Card id.
+ */
+export async function exportDiagram(
+  db: Database,
+  diagramRef: string,
+  rawFormat: string,
+  context: { garden?: { id: string; name: string } | null } = {},
+): Promise<ExportFile> {
+  const format = parseDiagramExportFormat(rawFormat);
+  const diagram = getDiagram(db, diagramRef);
+  if (!diagram) throw new ExportError("not_found", `Diagram ${diagramRef} was not found.`);
+  const snapshot = collectExportSnapshot(db, context.garden ?? null, {
+    boardId: diagram.board_id,
+  });
+  if (!snapshot) throw new ExportError("not_found", `Diagram ${diagramRef} was not found.`);
+  const board = snapshot.boards[0] as ExportBoard;
+  const exported = board.diagrams.find((item) => item.id === diagram.id);
+  if (!exported) throw new ExportError("not_found", `Diagram ${diagramRef} was not found.`);
+  const stem = diagramFileStem(null, board.info, {
+    id: exported.id,
+    title: exported.title || "diagram",
+  });
+  const title = exported.title || "Diagram";
+  switch (format) {
+    case "drawio":
+      return textFile(
+        `${stem}.drawio`,
+        EXPORT_FORMAT_INFO.drawio.mime,
+        buildDiagramDrawioXml(db, board, exported),
+      );
+    case "vsdx": {
+      const page = await renderDiagramPngPage(db, board, exported, snapshot.boardTitles);
+      return {
+        filename: `${stem}.vsdx`,
+        mime: EXPORT_FORMAT_INFO.vsdx.mime,
+        bytes: buildVsdxPackage([page], { title }),
+      };
+    }
+    case "pptx": {
+      const page = await renderDiagramPngPage(db, board, exported, snapshot.boardTitles);
+      return {
+        filename: `${stem}.pptx`,
+        mime: EXPORT_FORMAT_INFO.pptx.mime,
+        bytes: buildPptxPackage([page], { title }),
+      };
+    }
+  }
 }
