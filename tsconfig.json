@@ -18,6 +18,7 @@
     "apps/web/src/**/*.ts",
     "apps/web/src/**/*.tsx",
     "apps/web/vite.config.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
     "playwright.config.ts"
   ],
