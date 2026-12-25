@@ -4,6 +4,7 @@ import { BoardEdges } from "./BoardEdges";
 import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
 import { cloneChartData, DEFAULT_CHART_DATA } from "./charts";
 import { FrameCard } from "./FrameCard";
+import { GifPicker } from "./GifPicker";
 import { PortalCard } from "./PortalCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
@@ -37,6 +38,7 @@ export function BoardCanvas() {
   const camera = useAtrium((state) => state.camera);
   const cardError = useAtrium((state) => state.cardError);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [portalPickerOpen, setPortalPickerOpen] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
@@ -134,7 +136,13 @@ export function BoardCanvas() {
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest("[role='menu'], [role='toolbar'], .zoompill, .voiceRecorder")) return;
+      if (
+        target?.closest(
+          "[role='menu'], [role='toolbar'], [role='dialog'], .zoompill, .voiceRecorder",
+        )
+      ) {
+        return;
+      }
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       const sx = event.clientX - rect.left;
@@ -211,7 +219,7 @@ export function BoardCanvas() {
     const target = event.target as Element;
     if (
       target.closest(
-        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill, .statusSummary, .voiceRecorder",
+        "[data-card], button, textarea, input, [role='menu'], [role='dialog'], [role='toolbar'], .zoompill, .statusSummary, .voiceRecorder",
       )
     ) {
       return;
@@ -503,6 +511,21 @@ export function BoardCanvas() {
             type="button"
             role="menuitem"
             className="insertItem"
+            aria-label="GIF"
+            onClick={() => {
+              setMenuOpen(false);
+              setGifPickerOpen(true);
+            }}
+          >
+            <span className="insertName">GIF</span>
+            <span className="insertHint" aria-hidden="true">
+              Search online or use the local pack
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="insertItem"
             aria-label="Upload media"
             onClick={() => {
               setMenuOpen(false);
@@ -519,6 +542,13 @@ export function BoardCanvas() {
 
       {recorderOpen ? (
         <VoiceRecorder onClose={() => setRecorderOpen(false)} onSave={saveVoice} />
+      ) : null}
+
+      {gifPickerOpen ? (
+        <GifPicker
+          onClose={() => setGifPickerOpen(false)}
+          getPlacement={(width, height) => placeCard(width, height)}
+        />
       ) : null}
 
       <fieldset className="zoompill" aria-label="Board zoom">

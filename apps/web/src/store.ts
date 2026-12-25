@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  type AssetMeta,
   apiGet,
   apiRequest,
   type Board,
@@ -12,10 +13,17 @@ import {
   DEFAULT_CAMERA,
   type Edge,
   type Garden,
+  type GifCacheResponse,
+  type SettingsState,
   type TemplateSummary,
   uploadAsset,
 } from "./api";
 import { kindMeta, mediaKindForFile } from "./cardKinds";
+
+const DEFAULT_SETTINGS: SettingsState = {
+  gifPackEnabled: false,
+  gifProvider: { provider: "giphy", configured: false },
+};
 
 const TOKEN_KEY = "atrium.token";
 
@@ -49,11 +57,24 @@ interface AtriumState {
   camera: Camera;
   selectedCardId: string | null;
   cardError: string | null;
+  settings: SettingsState;
+  settingsLoaded: boolean;
+  settingsError: string | null;
   loading: boolean;
   ready: boolean;
   error: string | null;
   actionError: string | null;
   init: () => Promise<void>;
+  loadSettings: () => Promise<void>;
+  saveGifProviderKey: (apiKey: string) => Promise<boolean>;
+  clearGifProviderKey: () => Promise<boolean>;
+  setGifPackEnabled: (enabled: boolean) => Promise<boolean>;
+  addGifFromPack: (itemId: string, x: number, y: number) => Promise<string | null>;
+  addGifFromProvider: (
+    source: { id: string; url: string },
+    x: number,
+    y: number,
+  ) => Promise<string | null>;
   selectGarden: (gardenId: string) => Promise<void>;
   selectBoard: (boardId: string) => Promise<void>;
   createBoard: (input: { template: string; space: "brain" | "work" }) => Promise<void>;
@@ -146,6 +167,29 @@ export const useAtrium = create<AtriumState>((set, get) => {
     set({ cardError: message });
   }
 
+  async function addGifCard(
+    asset: AssetMeta,
+    x: number,
+    y: number,
+    preferredFilename?: string,
+  ): Promise<string | null> {
+    const meta = kindMeta("gif");
+    const filename = preferredFilename ?? asset.filename;
+    const created = await get().createCard({
+      kind: "gif",
+      body: {
+        text: "",
+        asset_id: asset.id,
+        ...(filename ? { filename } : {}),
+      },
+      x,
+      y,
+      w: meta.defaultW,
+      h: meta.defaultH,
+    });
+    return created ? null : (get().cardError ?? "Couldn't add the GIF card.");
+  }
+
   async function resyncActiveBoard(): Promise<void> {
     const { token, activeBoard } = get();
     if (!token || !activeBoard) return;
@@ -217,6 +261,9 @@ export const useAtrium = create<AtriumState>((set, get) => {
     camera: DEFAULT_CAMERA,
     selectedCardId: null,
     cardError: null,
+    settings: DEFAULT_SETTINGS,
+    settingsLoaded: false,
+    settingsError: null,
     loading: true,
     ready: false,
     error: null,
@@ -235,11 +282,15 @@ export const useAtrium = create<AtriumState>((set, get) => {
       }
       set({ token });
       try {
-        const [{ gardens }, { templates }] = await Promise.all([
+        const [{ gardens }, { templates }, settingsPayload] = await Promise.all([
           apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
           apiGet<{ templates: TemplateSummary[] }>(token, "/api/templates"),
+          apiGet<{ settings: SettingsState }>(token, "/api/settings").catch(() => null),
         ]);
-        set({ templates });
+        set({
+          templates,
+          ...(settingsPayload ? { settings: settingsPayload.settings, settingsLoaded: true } : {}),
+        });
         const garden = pickGarden(gardens, requested);
         if (!garden) {
           set({ gardens: [], loading: false, ready: true, error: null });
@@ -344,6 +395,111 @@ export const useAtrium = create<AtriumState>((set, get) => {
     },
 
     clearActionError: () => set({ actionError: null }),
+
+    loadSettings: async () => {
+      const token = get().token;
+      if (!token) return;
+      try {
+        const payload = await apiGet<{ settings: SettingsState }>(token, "/api/settings");
+        set({ settings: payload.settings, settingsLoaded: true, settingsError: null });
+      } catch (error) {
+        set({
+          settingsLoaded: true,
+          settingsError: `Couldn't load settings: ${errorMessage(error)}`,
+        });
+      }
+    },
+
+    saveGifProviderKey: async (apiKey) => {
+      const token = get().token;
+      if (!token) return false;
+      set({ settingsError: null });
+      try {
+        const payload = await apiRequest<{ settings: SettingsState }>(
+          token,
+          "/api/settings/gif-provider/key",
+          { method: "PUT", body: { apiKey } },
+        );
+        set({ settings: payload.settings, settingsLoaded: true, settingsError: null });
+        return true;
+      } catch (error) {
+        set({ settingsError: errorMessage(error) });
+        return false;
+      }
+    },
+
+    clearGifProviderKey: async () => {
+      const token = get().token;
+      if (!token) return false;
+      set({ settingsError: null });
+      try {
+        const payload = await apiRequest<{ settings: SettingsState }>(
+          token,
+          "/api/settings/gif-provider/key",
+          { method: "DELETE" },
+        );
+        set({ settings: payload.settings, settingsLoaded: true, settingsError: null });
+        return true;
+      } catch (error) {
+        set({ settingsError: errorMessage(error) });
+        return false;
+      }
+    },
+
+    setGifPackEnabled: async (enabled) => {
+      const token = get().token;
+      if (!token) return false;
+      set({ settingsError: null });
+      try {
+        const payload = await apiRequest<{ settings: SettingsState }>(
+          token,
+          "/api/settings/gif-pack",
+          { method: "PUT", body: { enabled } },
+        );
+        set({ settings: payload.settings, settingsLoaded: true, settingsError: null });
+        return true;
+      } catch (error) {
+        set({ settingsError: errorMessage(error) });
+        return false;
+      }
+    },
+
+    addGifFromPack: async (itemId, x, y) => {
+      const { token, gardenId } = get();
+      if (!token || !gardenId) return "No active Garden.";
+      try {
+        const payload = await apiRequest<GifCacheResponse>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/gif-pack/${encodeURIComponent(itemId)}/cache`,
+          { method: "POST" },
+        );
+        return await addGifCard(payload.asset, x, y);
+      } catch (error) {
+        const message = errorMessage(error);
+        reportCardError(`Couldn't add the GIF: ${message}`);
+        return message;
+      }
+    },
+
+    addGifFromProvider: async (source, x, y) => {
+      const { token, gardenId } = get();
+      if (!token || !gardenId) return "No active Garden.";
+      try {
+        const payload = await apiRequest<GifCacheResponse>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/gifs/cache`,
+          {
+            method: "POST",
+            body: { source: { providerId: source.id, url: source.url } },
+          },
+        );
+        return await addGifCard(payload.asset, x, y, `${source.id}.gif`);
+      } catch (error) {
+        const message = errorMessage(error);
+        reportCardError(`Couldn't add the GIF: ${message}`);
+        return message;
+      }
+    },
 
     selectCard: (cardId) => {
       if (get().selectedCardId !== cardId) set({ selectedCardId: cardId });

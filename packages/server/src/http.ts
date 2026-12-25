@@ -18,6 +18,7 @@ import type { Server, ServerWebSocket } from "bun";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 import { handleEdgeRoute } from "./httpEdges";
+import { handleGifRoute } from "./httpGifs";
 import { handleSearchRoute } from "./httpSearch";
 
 export interface WsData {
@@ -245,6 +246,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (assetResponse) return assetResponse;
   const edgeResponse = await handleEdgeRoute(ctx, request, url);
   if (edgeResponse) return edgeResponse;
+  const gifResponse = await handleGifRoute(ctx, request, url);
+  if (gifResponse) return gifResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

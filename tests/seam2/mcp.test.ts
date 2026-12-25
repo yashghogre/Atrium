@@ -82,7 +82,7 @@ function expectMapAndInbox(
   }
 }
 
-test("atrium mcp exposes board, card, media, edge and search tools with read/write annotations", async () => {
+test("atrium mcp exposes board, card, media, edge, gif and search tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
   const tools = await session.client.listTools();
@@ -96,6 +96,8 @@ test("atrium mcp exposes board, card, media, edge and search tools with read/wri
     "get_media",
     "create_edges",
     "delete_edges",
+    "search_gifs",
+    "cache_gif",
     "search",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
@@ -152,6 +154,19 @@ test("atrium mcp exposes board, card, media, edge and search tools with read/wri
     "tags",
     "limit",
   ]);
+  expect(byName.get("search_gifs")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("search_gifs")?.inputSchema.required ?? []).toContain("query");
+  expect(
+    Object.keys(
+      (byName.get("search_gifs")?.inputSchema.properties ?? {}) as Record<string, unknown>,
+    ),
+  ).toEqual(["garden_id", "query", "limit"]);
+  expect(byName.get("cache_gif")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("cache_gif")?.annotations?.destructiveHint).toBe(false);
+  expect(byName.get("cache_gif")?.inputSchema.required ?? []).toContain("source");
+  expect(
+    Object.keys((byName.get("cache_gif")?.inputSchema.properties ?? {}) as Record<string, unknown>),
+  ).toEqual(["garden_id", "source"]);
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {

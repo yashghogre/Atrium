@@ -19,6 +19,11 @@ export function runtimeFile(): string {
   return path.join(atriumHome(), "daemon.json");
 }
 
+/** Machine-wide user settings (GIF provider key and pack opt-in), stored owner-only. */
+export function settingsFile(): string {
+  return path.join(atriumHome(), "settings.json");
+}
+
 export function daemonLockFile(): string {
   return path.join(atriumHome(), "daemon.lock");
 }

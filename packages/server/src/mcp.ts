@@ -10,6 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { registerCardTools } from "./mcpCards";
 import { registerEdgeTools } from "./mcpEdges";
+import { registerGifTools } from "./mcpGifs";
 import { registerMediaTools } from "./mcpMedia";
 import { registerSearchTools } from "./mcpSearch";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
@@ -358,6 +359,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   registerCardTools(server, cardToolDeps);
   registerMediaTools(server, cardToolDeps);
   registerEdgeTools(server, cardToolDeps);
+  registerGifTools(server, cardToolDeps);
   registerSearchTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
