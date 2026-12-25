@@ -53,7 +53,7 @@ function findGardenForDiagram(
 interface DiagramElementDeleteBody {
   ids: string[];
   dry_run?: boolean;
-  expected_rev?: number;
+  expected_rev: number;
   confirmation_token?: string;
 }
 
@@ -86,18 +86,20 @@ function parseElementDeleteBody(body: Record<string, unknown>): DiagramElementDe
   ) {
     throw new CardError("invalid", "confirmation_token must be a non-empty string.");
   }
+  if (body.expected_rev === undefined) {
+    throw new CardError("invalid", "expected_rev is required.");
+  }
   if (
-    body.expected_rev !== undefined &&
-    (typeof body.expected_rev !== "number" ||
-      !Number.isInteger(body.expected_rev) ||
-      body.expected_rev < 1)
+    typeof body.expected_rev !== "number" ||
+    !Number.isInteger(body.expected_rev) ||
+    body.expected_rev < 1
   ) {
     throw new CardError("invalid", "expected_rev must be a positive integer.");
   }
   return {
     ids: body.ids as string[],
     ...(body.dry_run !== undefined ? { dry_run: body.dry_run as boolean } : {}),
-    ...(body.expected_rev !== undefined ? { expected_rev: body.expected_rev as number } : {}),
+    expected_rev: body.expected_rev as number,
     ...(body.confirmation_token !== undefined
       ? { confirmation_token: body.confirmation_token as string }
       : {}),
@@ -332,15 +334,11 @@ export async function handleDiagramRoute(
       const coreBody = {
         ids: body.ids,
         ...(body.dry_run !== undefined ? { dry_run: body.dry_run } : {}),
-        ...(body.expected_rev !== undefined ? { expected_rev: body.expected_rev } : {}),
+        expected_rev: body.expected_rev,
       };
       if (body.dry_run === true) {
         const result = deleteDiagramElements(store.database, diagramRef, coreBody, actor);
-        const binds = elementDeleteTargets(
-          result.diagram.id,
-          body.ids,
-          body.expected_rev ?? result.diagram.rev,
-        );
+        const binds = elementDeleteTargets(result.diagram.id, body.ids, body.expected_rev);
         const issued = ctx.confirmations.issue({
           gardenId: garden.id,
           actorKey,
@@ -368,7 +366,7 @@ export async function handleDiagramRoute(
       }
       const current = getDiagram(store.database, diagramRef);
       if (!current) throw new CardError("not_found", `Diagram ${diagramRef} was not found.`);
-      const binds = elementDeleteTargets(current.id, body.ids, body.expected_rev ?? current.rev);
+      const binds = elementDeleteTargets(current.id, body.ids, body.expected_rev);
       const token = ctx.confirmations.verify(body.confirmation_token, {
         gardenId: garden.id,
         actorKey,

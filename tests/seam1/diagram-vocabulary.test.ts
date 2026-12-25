@@ -256,7 +256,7 @@ test("icon search, custom SVG validation, shapes, theme presets and style overri
   for (const [label, body] of invalidIconAdds) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/nodes`, {
       method: "POST",
-      body,
+      body: { expected_rev: 2, ...(body as Record<string, unknown>) },
     });
     expect(response.status, label).toBe(400);
     expect(response.body.error.code, label).toBe("invalid");
@@ -327,7 +327,7 @@ test("icon search, custom SVG validation, shapes, theme presets and style overri
   for (const [label, body, status, code] of badThemes) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/theme`, {
       method: "PATCH",
-      body,
+      body: { expected_rev: 4, ...(body as Record<string, unknown>) },
     });
     expect(response.status, label).toBe(status);
     expect(response.body.error.code, label).toBe(code);
@@ -426,6 +426,7 @@ test("nested groups, legends and notes render in the graph, move with descendant
     {
       method: "POST",
       body: {
+        expected_rev: 1,
         nodes: [
           { id: "g1", kind: "group", label: "Backend", x: 100, y: 100, w: 400, h: 300 },
           {
@@ -538,7 +539,7 @@ test("nested groups, legends and notes render in the graph, move with descendant
   for (const [label, body, status, code] of badParents) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/nodes`, {
       method: "POST",
-      body,
+      body: { expected_rev: 2, ...(body as Record<string, unknown>) },
     });
     expect(response.status, label).toBe(status);
     expect(response.body.error.code, label).toBe(code);
@@ -577,14 +578,14 @@ test("nested groups, legends and notes render in the graph, move with descendant
   for (const [label, edge, status, code] of badEdges) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/edges`, {
       method: "POST",
-      body: { edges: [edge] },
+      body: { edges: [edge], expected_rev: 3 },
     });
     expect(response.status, label).toBe(status);
     expect(response.body.error.code, label).toBe(code);
   }
   const badEdgeUpdate = await ws.api<ErrorBody>(open, `/api/diagrams/${diagramId}/edges`, {
     method: "POST",
-    body: { edges: [{ from: "api", to: "db", style: { line: "dotted" } }] },
+    body: { edges: [{ from: "api", to: "db", style: { line: "dotted" } }], expected_rev: 3 },
   });
   expect(badEdgeUpdate.status).toBe(400);
   expect(badEdgeUpdate.body.error.code).toBe("invalid");

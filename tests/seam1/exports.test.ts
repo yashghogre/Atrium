@@ -350,6 +350,7 @@ async function seedGarden(): Promise<Fixture> {
     {
       method: "POST",
       body: {
+        expected_rev: 1,
         nodes: [
           { id: "g1", kind: "group", label: "Backend", x: 20, y: 20, w: 460, h: 400 },
           {
@@ -417,6 +418,7 @@ async function seedGarden(): Promise<Fixture> {
     {
       method: "POST",
       body: {
+        expected_rev: 2,
         edges: [
           {
             id: "e1",
@@ -445,7 +447,7 @@ async function seedGarden(): Promise<Fixture> {
   expect(edges.status).toBe(201);
   const theme = await ws.api<{ diagram: DiagramDto }>(open, `/api/diagrams/${mapDiagramId}/theme`, {
     method: "PATCH",
-    body: { preset: "pastel", typeface: "clean" },
+    body: { preset: "pastel", typeface: "clean", expected_rev: 3 },
   });
   expect(theme.status).toBe(200);
   const edge = await ws.api<{ edges: Array<{ id: string }> }>(
@@ -541,6 +543,7 @@ async function seedGarden(): Promise<Fixture> {
     {
       method: "POST",
       body: {
+        expected_rev: 1,
         nodes: [
           { id: "d1", shape: "cylinder", label: "Artifacts", x: 40, y: 60, w: 132, h: 68 },
           { id: "d2", shape: "document", label: "Release notes", x: 240, y: 60, w: 140, h: 64 },
@@ -554,7 +557,7 @@ async function seedGarden(): Promise<Fixture> {
     `/api/diagrams/${workDiagramId}/edges`,
     {
       method: "POST",
-      body: { edges: [{ id: "f1", from: "d1", to: "d2", label: "publishes" }] },
+      body: { expected_rev: 2, edges: [{ id: "f1", from: "d1", to: "d2", label: "publishes" }] },
     },
   );
   expect(workEdges.status).toBe(201);

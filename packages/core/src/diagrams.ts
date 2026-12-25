@@ -408,7 +408,7 @@ const nodeAddSchema = z
 const addNodesBodySchema = z
   .object({
     nodes: z.array(nodeAddSchema).min(1).max(100),
-    expected_rev: expectedRevSchema.optional(),
+    expected_rev: expectedRevSchema,
   })
   .strict();
 
@@ -451,7 +451,13 @@ const updateNodesBodySchema = z
       .max(100),
     expected_rev: expectedRevSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.expected_rev !== undefined ||
+      value.nodes.every((item) => item.expected_rev !== undefined),
+    { message: "expected_rev is required on the call or on every node update." },
+  );
 
 const edgeStyleInputSchema = z.union([z.enum(EDGE_STYLES), styleSchema]);
 
@@ -473,7 +479,7 @@ const edgeAddSchema = z
 const connectEdgesBodySchema = z
   .object({
     edges: z.array(edgeAddSchema).min(1).max(100),
-    expected_rev: expectedRevSchema.optional(),
+    expected_rev: expectedRevSchema,
   })
   .strict();
 
@@ -508,13 +514,19 @@ const updateEdgesBodySchema = z
       .max(100),
     expected_rev: expectedRevSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.expected_rev !== undefined ||
+      value.edges.every((item) => item.expected_rev !== undefined),
+    { message: "expected_rev is required on the call or on every edge update." },
+  );
 
 const deleteElementsBodySchema = z
   .object({
     ids: z.array(z.string().min(1)).min(1).max(100),
     dry_run: z.boolean().optional(),
-    expected_rev: expectedRevSchema.optional(),
+    expected_rev: expectedRevSchema,
   })
   .strict();
 
@@ -528,7 +540,7 @@ const layoutBodySchema = z
         z.object({ node_ids: z.array(z.string().min(1)).min(1).max(500) }).strict(),
       ])
       .optional(),
-    expected_rev: expectedRevSchema.optional(),
+    expected_rev: expectedRevSchema,
   })
   .strict();
 
@@ -536,7 +548,7 @@ const themeBodySchema = z
   .object({
     preset: z.enum(THEME_PRESETS).optional(),
     typeface: z.enum(THEME_TYPEFACES).optional(),
-    expected_rev: expectedRevSchema.optional(),
+    expected_rev: expectedRevSchema,
   })
   .strict()
   .refine((value) => value.preset !== undefined || value.typeface !== undefined, {
@@ -735,7 +747,10 @@ export function loadNativeRow(db: Database, diagramId: string): DiagramRow {
 }
 
 function assertExpectedRev(row: DiagramRow, expected: number | undefined): void {
-  if (expected !== undefined && row.rev !== expected) {
+  if (expected === undefined) {
+    throw new CardError("invalid", "expected_rev is required.");
+  }
+  if (row.rev !== expected) {
     throw new CardError(
       "stale_rev",
       `Diagram ${row.id} is at revision ${row.rev}; expected ${expected}.`,
@@ -1314,8 +1329,13 @@ export function updateDiagramNodes(
   const now = new Date().toISOString();
   return inTransaction(db, () => {
     const row = loadNativeRow(db, diagramId);
-    assertExpectedRev(row, body.expected_rev);
-    for (const item of body.nodes) assertExpectedRev(row, item.expected_rev);
+    if (body.expected_rev !== undefined) assertExpectedRev(row, body.expected_rev);
+    for (const item of body.nodes) {
+      assertExpectedRev(row, item.expected_rev ?? body.expected_rev);
+      if (body.expected_rev !== undefined && item.expected_rev !== undefined) {
+        assertExpectedRev(row, item.expected_rev);
+      }
+    }
     const card = cardInfoFor(db, row.node_id);
     if (!card) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
     const graph = parseStoredGraph(row.graph_json);
@@ -1532,8 +1552,13 @@ export function updateDiagramEdges(
   const now = new Date().toISOString();
   return inTransaction(db, () => {
     const row = loadNativeRow(db, diagramId);
-    assertExpectedRev(row, body.expected_rev);
-    for (const item of body.edges) assertExpectedRev(row, item.expected_rev);
+    if (body.expected_rev !== undefined) assertExpectedRev(row, body.expected_rev);
+    for (const item of body.edges) {
+      assertExpectedRev(row, item.expected_rev ?? body.expected_rev);
+      if (body.expected_rev !== undefined && item.expected_rev !== undefined) {
+        assertExpectedRev(row, item.expected_rev);
+      }
+    }
     const card = cardInfoFor(db, row.node_id);
     if (!card) throw new CardError("not_found", `Diagram ${diagramId} was not found.`);
     const graph = parseStoredGraph(row.graph_json);

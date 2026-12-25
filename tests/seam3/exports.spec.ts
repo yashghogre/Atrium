@@ -162,6 +162,7 @@ async function seedGarden(): Promise<SeededGarden> {
   const nodes = await ws.api<{ diagram: DiagramDto }>(open, `/api/diagrams/${diagramId}/nodes`, {
     method: "POST",
     body: {
+      expected_rev: 1,
       nodes: [
         {
           id: "n1",
@@ -190,13 +191,14 @@ async function seedGarden(): Promise<SeededGarden> {
   const edges = await ws.api<{ diagram: DiagramDto }>(open, `/api/diagrams/${diagramId}/edges`, {
     method: "POST",
     body: {
+      expected_rev: 2,
       edges: [{ id: "e1", from: "n1", to: "n2", label: "queries", arrow: "forward" }],
     },
   });
   expect(edges.status).toBe(201);
   await ws.api(open, `/api/diagrams/${diagramId}/theme`, {
     method: "PATCH",
-    body: { preset: "pastel", typeface: "clean" },
+    body: { preset: "pastel", typeface: "clean", expected_rev: 3 },
   });
 
   await createCard(open, workBoardId, {

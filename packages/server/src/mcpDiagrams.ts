@@ -87,7 +87,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Add diagram nodes",
       description:
-        'Add diagram nodes in one transaction. Each node takes { id?, kind?, shape?, icon?, label?, text?, items?, x?, y?, w?, h?, parentId?, style?, gifAssetId?, gifPlacement? }. kind is "shape" (default), "icon", "group", "legend" or "note"; shape is "box", "diamond", "pill", "cylinder", "document" or "cloud" for shape nodes; icon nodes take an Iconify name such as "logos:postgres" or "custom:<id>" from a custom SVG upload; groups may nest through parentId and contain other nodes/groups; legends take label plus items[] (and optional text) and notes take label plus text. Edges only connect shapes and icons. gifAssetId attaches a GIF Decoration from this Garden\'s Assets (must be image/gif and at most 2 MB); gifPlacement is "tile" (default) or "background". Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. Optionally pass expected_rev to guard against concurrent edits (mismatch fails with stale_rev).',
+        'Add diagram nodes in one transaction. Each node takes { id?, kind?, shape?, icon?, label?, text?, items?, x?, y?, w?, h?, parentId?, style?, gifAssetId?, gifPlacement? }. kind is "shape" (default), "icon", "group", "legend" or "note"; shape is "box", "diamond", "pill", "cylinder", "document" or "cloud" for shape nodes; icon nodes take an Iconify name such as "logos:postgres" or "custom:<id>" from a custom SVG upload; groups may nest through parentId and contain other nodes/groups; legends take label plus items[] (and optional text) and notes take label plus text. Edges only connect shapes and icons. gifAssetId attaches a GIF Decoration from this Garden\'s Assets (must be image/gif and at most 2 MB); gifPlacement is "tile" (default) or "background". Stable ids are assigned automatically (n1, n2, ...) when omitted and returned; ids must start with a letter and use only letters, digits and underscores. Nodes without x/y are auto-placed. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -100,7 +100,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },
@@ -140,7 +142,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Update diagram nodes",
       description:
-        'Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, kind?, shape?, icon?, text?, items?, style?, x?, y?, w?, h?, parentId?, gifAssetId?, gifPlacement? }, expected_rev? } where expected_rev (per entry or top-level expected_rev) must match the loaded diagram revision or the call fails with stale_rev. style overrides merge key-by-key (null clears a key) and take precedence over theme presets. Moving a group (x/y) shifts every descendant node/group by the same delta; parentId re-parents into a group and rejects cycles or non-group parents. gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "tile" (default) or "background" and requires a decoration. Unknown node ids fail with not_found; missing, non-GIF or oversized Assets and invalid values fail with not_found or invalid and leave the diagram unchanged.',
+        'Update existing diagram nodes in one transaction. Each entry takes { id, patch: { label?, kind?, shape?, icon?, text?, items?, style?, x?, y?, w?, h?, parentId?, gifAssetId?, gifPlacement? }, expected_rev? } where expected_rev (on the call or every entry) is required and must match the loaded diagram revision or the call fails with invalid/stale_rev. style overrides merge key-by-key (null clears a key) and take precedence over theme presets. Moving a group (x/y) shifts every descendant node/group by the same delta; parentId re-parents into a group and rejects cycles or non-group parents. gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "tile" (default) or "background" and requires a decoration. Unknown node ids fail with not_found; missing, non-GIF or oversized Assets and invalid values fail with not_found or invalid and leave the diagram unchanged.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -153,7 +155,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },
@@ -193,7 +197,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Connect diagram nodes",
       description:
-        'Connect existing diagram shapes and icons (groups, legends and notes are not connectable) with styled edges and optional GIF stickers. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed" | { line?, dashed?, color?, stroke?, width? }, override?: { color?, stroke?, width? }, arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc", gifAssetId?, gifPlacement? } (defaults: solid, forward, elbow, no sticker). override is a per-edge style override that takes precedence over theme presets (color is a token like "teal" or a CSS color). gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "midpoint" (default) or "head". When an edge with the given id already exists and connects the same two nodes, its provided fields and decoration are updated in place, which is how edge stickers are attached, moved or removed; otherwise explicit new ids must be unused. Both endpoints must already exist in the diagram; missing endpoints fail with not_found, self-links and edges to/from non-connectable elements fail with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. Optionally pass expected_rev.',
+        'Connect existing diagram shapes and icons (groups, legends and notes are not connectable) with styled edges and optional GIF stickers. Each edge takes { id?, from, to, label?, style?: "solid" | "dashed" | { line?, dashed?, color?, stroke?, width? }, override?: { color?, stroke?, width? }, arrow?: "forward" | "back" | "both" | "none", routing?: "elbow" | "straight" | "arc", gifAssetId?, gifPlacement? } (defaults: solid, forward, elbow, no sticker). override is a per-edge style override that takes precedence over theme presets (color is a token like "teal" or a CSS color). gifAssetId attaches a GIF Decoration from this Garden\'s Assets (image/gif, at most 2 MB) and null removes it; gifPlacement is "midpoint" (default) or "head". When an edge with the given id already exists and connects the same two nodes, its provided fields and decoration are updated in place, which is how edge stickers are attached, moved or removed; otherwise explicit new ids must be unused. Both endpoints must already exist in the diagram; missing endpoints fail with not_found, self-links and edges to/from non-connectable elements fail with invalid. Stable edge ids (e1, e2, ...) are assigned when omitted. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -206,7 +210,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },
@@ -246,7 +252,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Delete diagram elements",
       description:
-        "Delete diagram nodes and/or edges by id in one transaction. Deleting a node also removes its incident edges. Call with dry_run: true first: it validates targets and revisions, changes nothing, and returns a summary of the elements, incident edges and deletion plan plus a single-use confirmation_token. Call again with the same ids and that confirmation_token to delete; revisions are checked again (stale_rev if anything changed since the dry run). Tokens are bound to the Garden, actor, operation and target ids/revisions and expire quickly; missing, invalid, expired or reused tokens fail with a structured error and nothing changes. Optionally pass expected_rev (mismatch fails with stale_rev). Missing ids fail with not_found and nothing is deleted.",
+        "Delete diagram nodes and/or edges by id in one transaction. Deleting a node also removes its incident edges. Call with dry_run: true first: it validates targets and revisions, changes nothing, and returns a summary of the elements, incident edges and deletion plan plus a single-use confirmation_token. Call again with the same ids and that confirmation_token to delete; revisions are checked again (stale_rev if anything changed since the dry run). Tokens are bound to the Garden, actor, operation and target ids/revisions and expire quickly; missing, invalid, expired or reused tokens fail with a structured error and nothing changes. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev. Missing ids fail with not_found and nothing is deleted.",
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -265,7 +271,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: {
         readOnlyHint: false,
@@ -328,7 +336,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Tidy diagram layout",
       description:
-        'Run Tidy auto-layout (dagre) on the whole diagram or a selection of nodes in one transaction. Options: algorithm ("dagre" only), direction ("TB" default, "TD", "LR", "BT", "RL") and scope ({ node_ids: [...] } to lay out only those nodes, anchored at the selection). Preserves node sizes and gaps, updates positions, returns positions and rev. Undoable through the change log. Optionally pass expected_rev.',
+        'Run Tidy auto-layout (dagre) on the whole diagram or a selection of nodes in one transaction. Options: algorithm ("dagre" only), direction ("TB" default, "TD", "LR", "BT", "RL") and scope ({ node_ids: [...] } to lay out only those nodes, anchored at the selection). Preserves node sizes and gaps, updates positions, returns positions and rev. Undoable through the change log. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -345,7 +353,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },
@@ -417,7 +427,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Apply Mermaid to a diagram",
       description:
-        "Parse, diff and apply Mermaid text to a native diagram by stable node and edge ids (add, remove, rename/relabel, reconnect, shape/icon/label/edge-style changes) in one transaction, one change row and one undo step. Keeps untouched node positions, node sizes, edge routing, GIF Decorations and other canvas-only data; newly added nodes are auto-placed. Edges may carry stable ids as `from e1@--> to`; plain Mermaid edges without ids try to reuse an existing edge between the same nodes, and new edges get stable e1, e2... ids. Flowchart/graph source works for every native type (flowchart, architecture, freeform); architecture-beta is accepted too. Mermaid theme lines (classDef pastel/bold/outline and rough/clean/mono typefaces), style lines and linkStyle overrides update theme and per-element styles. Invalid Mermaid syntax, unsupported shapes, non-connectable edges or icons fail with invalid and leave the diagram unchanged. Read-only types (sequence, er, bpmn, class) fail with invalid. Optional expected_rev mismatch fails with stale_rev.",
+        "Parse, diff and apply Mermaid text to a native diagram by stable node and edge ids (add, remove, rename/relabel, reconnect, shape/icon/label/edge-style changes) in one transaction, one change row and one undo step. Keeps untouched node positions, node sizes, edge routing, GIF Decorations and other canvas-only data; newly added nodes are auto-placed. Edges may carry stable ids as `from e1@--> to`; plain Mermaid edges without ids try to reuse an existing edge between the same nodes, and new edges get stable e1, e2... ids. Flowchart/graph source works for every native type (flowchart, architecture, freeform); architecture-beta is accepted too. Mermaid theme lines (classDef pastel/bold/outline and rough/clean/mono typefaces), style lines and linkStyle overrides update theme and per-element styles. Invalid Mermaid syntax, unsupported shapes, non-connectable edges or icons fail with invalid and leave the diagram unchanged. Read-only types (sequence, er, bpmn, class) fail with invalid. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev.",
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Native diagram id (or Diagram Card id)."),
@@ -426,7 +436,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },
@@ -520,7 +532,7 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
     {
       title: "Set diagram theme",
       description:
-        'Set the per-diagram style theme in one transaction. Two axes: color preset ("pastel", "bold" or "outline") and typeface/mood ("rough", "clean" or "mono"). Provide preset, typeface or both; omitted axes keep their current value. Per-element style overrides on nodes and edges take precedence over presets. Mermaid export reflects the theme with classDef/class and style/linkStyle lines. expected_rev guards against concurrent edits (mismatch fails with stale_rev); undoable through the change log.',
+        'Set the per-diagram style theme in one transaction. Two axes: color preset ("pastel", "bold" or "outline") and typeface/mood ("rough", "clean" or "mono"). Provide preset, typeface or both; omitted axes keep their current value. Per-element style overrides on nodes and edges take precedence over presets. Mermaid export reflects the theme with classDef/class and style/linkStyle lines. expected_rev is required: a missing expected_rev fails with invalid and a mismatch fails with stale_rev; undoable through the change log.',
       inputSchema: {
         garden_id: gardenIdSchema,
         diagram_id: z.string().describe("Diagram id (or Diagram Card id)."),
@@ -530,7 +542,9 @@ export function registerDiagramTools(server: McpServer, deps: DiagramToolDeps): 
           .number()
           .int()
           .optional()
-          .describe("Expected diagram revision; mismatches fail with stale_rev."),
+          .describe(
+            "Required expected diagram revision; missing fails with invalid and mismatches fail with stale_rev.",
+          ),
       },
       annotations: writeAnnotations,
     },

@@ -134,3 +134,112 @@ test("selecting a Card, panning and zooming, and switching Boards publish live c
     await session.close();
   }
 });
+
+test("diagram node selection publishes diagram id and node ids to get_context and clears on deselect", async ({
+  page,
+}) => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<{ boards: Array<{ id: string; space: string }> }>(
+    open,
+    `/api/gardens/${open.gardenId}/boards`,
+  );
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const diagramCreated = await ws.api<{ diagram: { id: string; rev: number } }>(
+    open,
+    `/api/boards/${map.id}/diagrams`,
+    { method: "POST", body: { diagram_type: "flowchart", title: "Live diagram" } },
+  );
+  expect(diagramCreated.status).toBe(201);
+  const diagramId = diagramCreated.body.diagram.id;
+  const nodesAdded = await ws.api<{ rev: number }>(open, `/api/diagrams/${diagramId}/nodes`, {
+    method: "POST",
+    body: {
+      expected_rev: 1,
+      nodes: [
+        { id: "a", shape: "box", label: "Alpha", x: 60, y: 80, w: 160, h: 60 },
+        { id: "b", shape: "diamond", label: "Beta", x: 60, y: 210, w: 160, h: 80 },
+      ],
+    },
+  });
+  expect(nodesAdded.status).toBe(201);
+  const seeded = await ws.api<{ cards: Array<{ id: string }> }>(
+    open,
+    `/api/boards/${map.id}/cards`,
+    {
+      method: "POST",
+      body: {
+        cards: [{ kind: "sticky", body: { text: "Other card" }, x: 260, y: 500, w: 200, h: 120 }],
+      },
+    },
+  );
+  expect(seeded.status).toBe(201);
+
+  const readContext = async (): Promise<ContextBody & { selected_diagram_id: string | null }> => {
+    const response = await ws.api<ContextBody & { selected_diagram_id: string | null }>(
+      open,
+      `/api/gardens/${open.gardenId}/context`,
+    );
+    if (response.status !== 200) throw new Error(`context failed: ${response.status}`);
+    return response.body;
+  };
+
+  await page.goto(open.url.toString());
+  const nodeA = page.getByRole("button", { name: "Node Alpha, box", exact: true });
+  const nodeB = page.getByRole("button", { name: "Node Beta, diamond", exact: true });
+  await expect(nodeA).toBeVisible();
+  await expect(nodeB).toBeVisible();
+
+  await nodeA.click();
+  await expect
+    .poll(async () => {
+      const context = await readContext();
+      return [context.selected_diagram_id, context.selected_diagram_node_ids];
+    })
+    .toEqual([diagramId, ["a"]]);
+
+  await nodeB.click({ modifiers: ["Shift"] });
+  await expect
+    .poll(async () => (await readContext()).selected_diagram_node_ids.slice().sort())
+    .toEqual(["a", "b"]);
+  const selected = await readContext();
+  expect(selected.selected_diagram_id).toBe(diagramId);
+
+  const session = await connectMcp(ws, { cwd: garden.dir });
+  try {
+    const outcome = await callGetContext(session);
+    expect(outcome.isError).toBe(false);
+    expect(outcome.result).toMatchObject({
+      source: "ui",
+      selected_diagram_id: diagramId,
+    });
+    expect((outcome.result?.selected_diagram_node_ids ?? []).slice().sort()).toEqual(["a", "b"]);
+  } finally {
+    await session.close();
+  }
+
+  // Clicking another Card clears the published diagram selection.
+  await page.getByRole("article", { name: /Sticky note card: Other card/ }).click();
+  await expect
+    .poll(async () => {
+      const context = await readContext();
+      return [context.selected_diagram_id, context.selected_diagram_node_ids];
+    })
+    .toEqual([null, []]);
+
+  // Selecting a node again and switching Boards also clears it.
+  await nodeA.click();
+  await expect
+    .poll(async () => {
+      const context = await readContext();
+      return [context.selected_diagram_id, context.selected_diagram_node_ids];
+    })
+    .toEqual([diagramId, ["a"]]);
+  const spaces = page.getByRole("navigation", { name: "Spaces" });
+  await spaces.getByRole("button", { name: "Inbox", exact: true }).click();
+  await expect.poll(async () => (await readContext()).active_board?.title).toBe("Inbox");
+  const switched = await readContext();
+  expect(switched.selected_diagram_id).toBeNull();
+  expect(switched.selected_diagram_node_ids).toEqual([]);
+});

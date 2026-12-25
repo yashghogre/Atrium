@@ -54,7 +54,7 @@ import {
 const applyBodySchema = z
   .object({
     source: z.string().min(1).max(100_000),
-    expected_rev: z.number().int().min(1).optional(),
+    expected_rev: z.number().int().min(1),
   })
   .strict();
 
@@ -97,7 +97,10 @@ function inTransaction<T>(db: Database, fn: () => T): T {
 }
 
 function assertExpectedRev(row: DiagramRow, expected: number | undefined): void {
-  if (expected !== undefined && row.rev !== expected) {
+  if (expected === undefined) {
+    throw new CardError("invalid", "expected_rev is required.");
+  }
+  if (row.rev !== expected) {
     throw new CardError(
       "stale_rev",
       `Diagram ${row.id} is at revision ${row.rev}; expected ${expected}.`,

@@ -62,6 +62,8 @@ interface AtriumState {
   edges: Edge[];
   camera: Camera;
   selectedCardId: string | null;
+  selectedDiagramId: string | null;
+  selectedDiagramNodeIds: string[];
   /** Bumped whenever the active Board's cards are reloaded so live Diagram Cards refetch. */
   syncTick: number;
   cardError: string | null;
@@ -98,6 +100,7 @@ interface AtriumState {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   clearActionError: () => void;
   selectCard: (cardId: string | null) => void;
+  setDiagramSelection: (diagramId: string | null, nodeIds: string[]) => void;
   createCard: (input: CreateCardInput) => Promise<Card | null>;
   createDiagramCard: (input: { title?: string; x: number; y: number }) => Promise<Card | null>;
   importMermaidCard: (input: {
@@ -460,6 +463,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
       edges,
       camera,
       selectedCardId: null,
+      selectedDiagramId: null,
+      selectedDiagramNodeIds: [],
       cardError: null,
       loading: false,
       ready: true,
@@ -479,6 +484,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
     edges: [],
     camera: DEFAULT_CAMERA,
     selectedCardId: null,
+    selectedDiagramId: null,
+    selectedDiagramNodeIds: [],
     syncTick: 0,
     cardError: null,
     settings: DEFAULT_SETTINGS,
@@ -559,6 +566,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
           edges: detail.edges ?? [],
           camera: detail.camera ?? DEFAULT_CAMERA,
           selectedCardId: null,
+          selectedDiagramId: null,
+          selectedDiagramNodeIds: [],
           cardError: null,
           actionError: null,
           boards: state.boards.map((board) =>
@@ -594,6 +603,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
           edges: created.edges ?? [],
           camera: created.camera ?? DEFAULT_CAMERA,
           selectedCardId: null,
+          selectedDiagramId: null,
+          selectedDiagramNodeIds: [],
           cardError: null,
           actionError: null,
         });
@@ -777,7 +788,16 @@ export const useAtrium = create<AtriumState>((set, get) => {
     },
 
     selectCard: (cardId) => {
-      if (get().selectedCardId !== cardId) set({ selectedCardId: cardId });
+      if (get().selectedCardId === cardId) return;
+      set({
+        selectedCardId: cardId,
+        selectedDiagramId: null,
+        selectedDiagramNodeIds: [],
+      });
+    },
+
+    setDiagramSelection: (diagramId, nodeIds) => {
+      set({ selectedDiagramId: diagramId, selectedDiagramNodeIds: nodeIds });
     },
 
     createCard: async (input) => {
@@ -794,6 +814,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
         set((state) => ({
           cards: [...state.cards, created],
           selectedCardId: created.id,
+          selectedDiagramId: null,
+          selectedDiagramNodeIds: [],
           cardError: null,
         }));
         adjustCardCount(1);
@@ -824,6 +846,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
         set((state) => ({
           cards: [...state.cards, payload.card],
           selectedCardId: payload.card.id,
+          selectedDiagramId: null,
+          selectedDiagramNodeIds: [],
           cardError: null,
         }));
         adjustCardCount(1);
@@ -849,6 +873,8 @@ export const useAtrium = create<AtriumState>((set, get) => {
         set((state) => ({
           cards: [...state.cards, payload.card],
           selectedCardId: payload.card.id,
+          selectedDiagramId: null,
+          selectedDiagramNodeIds: [],
           cardError: null,
         }));
         adjustCardCount(1);
@@ -937,6 +963,9 @@ export const useAtrium = create<AtriumState>((set, get) => {
             .map((item) => (item.parent_id === cardId ? { ...item, parent_id: null } : item)),
           edges: state.edges.filter((edge) => edge.from_id !== cardId && edge.to_id !== cardId),
           selectedCardId: state.selectedCardId === cardId ? null : state.selectedCardId,
+          ...(state.selectedCardId === cardId
+            ? { selectedDiagramId: null, selectedDiagramNodeIds: [] }
+            : {}),
           cardError: null,
         }));
         adjustCardCount(-1);

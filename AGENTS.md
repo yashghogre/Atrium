@@ -42,7 +42,7 @@ bun run build
 
 ## Invariants
 
-- All app writes go through the daemon/core transaction helpers. Updates and deletes require `expected_rev`; a stale write returns `stale_rev` and changes nothing. Every mutation bumps revisions, appends one change-log row per batch, broadcasts over WebSocket, and respects the per-Garden read-only switch (writes return `forbidden`; only the switch-off call is exempt).
+- All app writes go through the daemon/core transaction helpers. Board, Card, edge and Diagram updates and deletes require `expected_rev` (creates and Mermaid imports need none); a missing value returns `invalid`, a stale write returns `stale_rev`, and nothing changes. Every document mutation bumps revisions, appends one change-log row per batch, broadcasts over WebSocket, and respects the per-Garden read-only switch (writes return `forbidden`; only the switch-off call is exempt). Logging exceptions are explicit in `docs/revisions-and-undo.md`: content-addressed Asset and custom-icon caches, camera saves and Temporary Board touches.
 - One MCP call or batch is one transaction, one change-log row, and one undo step. The person's undo only reverts the person's own edits; agents revert via `revert_change`.
 - Migrations in `packages/core/src/migrations.ts` are append-only. Add a new version; never edit an applied migration.
 - Agents act through MCP tools only; there is no raw SQL tool. The CLI is limited to setup, opening, and `mcp`. `atrium init` creates `.atrium/atrium.sqlite` and a self-ignoring `.atrium/.gitignore`; the app never edits a user's `AGENTS.md` or root `.gitignore`.

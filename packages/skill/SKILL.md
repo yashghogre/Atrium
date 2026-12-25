@@ -35,7 +35,7 @@ MCP resources mirror the bundled skill files at `atrium://skill/SKILL.md` and `a
 - Resolve the Garden from the project folder by default. Pass `garden_id` only for an explicit cross-Garden call.
 - Read tools are safe: they never create a Garden, never write domain data, never bump revisions and never append to the change log. They also never create or edit `AGENTS.md`.
 - Outlines and search return compact summaries with truncated snippets. Read full Card bodies with `get_node` and diagram graphs with `get_subgraph` or `get_diagram`.
-- Pass `expected_rev` on every Board and Card update; on `stale_rev`, re-read the item and retry instead of guessing.
+- Pass `expected_rev` on every Board, Card, edge and Diagram update or delete (creates and Mermaid imports need none); on `stale_rev`, re-read the item and retry instead of guessing.
 - One `patch_board` call is one transaction, one change row and one undo step.
 - The person owns their undo history. Agents revert their own batches with `revert_change`.
 - Never edit `AGENTS.md` from the app or from a recipe. If repository instructions should point at this skill, the person adds that line themselves.

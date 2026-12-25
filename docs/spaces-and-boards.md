@@ -17,7 +17,7 @@ Built-ins are fixed snapshots in core: `map`, `brain`, `plan`, `research`, `deci
 `map` is reserved for the fixed Map Board and is not creatable. Every other template copies its starter Cards (`heading`, `note`, `question`, `decision`, `source`, `link`, `sticky`, `frame` with `body_json = {"text":"..."}`) at creation; later edits to the Board never touch the template.
 
 - `brain` defaults to Brain / type `brain`; `plan`, `research`, `decision`, `tracker` default to Work with their type.
-- `tracker` copies four Frame Cards titled `Todo`, `In progress`, `Blocked`, `Done` with starter Cards in each column carrying the matching status. See [card-properties.md](card-properties.md).
+- `tracker` copies four Frame Cards titled `Todo`, `In progress`, `Blocked`, `Done` with five starter Cards (two Todo and one each in In progress, Blocked and Done) carrying the matching status. See [card-properties.md](card-properties.md).
 - `temporary` has no own type: it defaults to `brain` in Brain and `plan` in Work unless a type is given, and sets the Temporary flag.
 - Creating with only a type (`brain`, `plan`, `research`, `decision`) makes an empty Board of that type.
 
@@ -51,6 +51,6 @@ All Board failures return `{ "error": { "code", "message" } }` with HTTP statuse
 
 - `GET /api/templates` — built-in Template summaries.
 - `POST /api/gardens/:id/boards` — `{ type?, template?, space?, title?, temporary?, order? }` → `201 { board, cards }`.
-- `PATCH /api/boards/:id` — `{ title?, space?, order?, archive?, temporary?, keep?, expected_rev? }` → `{ board, summary }`.
-- MCP `create_board` and `update_board` wrap the same endpoints (`update_board(board_id, patch, expected_rev?)`) and return `{ ok, board, ids, rev, summary }`.
+- `PATCH /api/boards/:id` — `{ title?, space?, order?, archive?, temporary?, keep?, expected_rev }` → `{ board, summary }` (`expected_rev` is required).
+- MCP `create_board` and `update_board` wrap the same endpoints (`update_board(board_id, patch, expected_rev)`) and return `{ ok, board, ids, rev, summary }`.
 - MCP `list_boards` returns each Board's `space`, `type`, `title`, `status`, `temporary`, `temp_until`, `sort_order`, `rev`, `card_count` and `updated_at`.

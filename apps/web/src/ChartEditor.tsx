@@ -57,6 +57,10 @@ export function ChartFields({ card }: { card: Card }) {
   draftRef.current = draft;
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Capture the revision when the inspector editing session begins; never fall back to the
+  // latest store revision, so concurrent agent edits surface as stale instead of overwriting.
+  const baseRevRef = useRef(card.rev);
+  const cardIdRef = useRef(card.id);
   const validation = validateChartDraft(draft);
 
   useEffect(() => {
@@ -65,6 +69,18 @@ export function ChartFields({ card }: { card: Card }) {
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the inspected Card changes
+  useEffect(() => {
+    if (cardIdRef.current === card.id) return;
+    cardIdRef.current = card.id;
+    baseRevRef.current = card.rev;
+    const data = chartDataFromBody(card.body);
+    serverRef.current = data;
+    const next = toEditorDraft(data);
+    draftRef.current = next;
+    setDraft(next);
+  }, [card.id, card.rev, card.body]);
+
   /** Save attempts run in order so rapid edits never race on expected_rev. */
   function persist(data: ChartData): void {
     queueRef.current = queueRef.current.then(async () => {
@@ -72,7 +88,12 @@ export function ChartFields({ card }: { card: Card }) {
       const latest = state.cards.find((item) => item.id === card.id);
       if (!latest) return;
       if (sameChartData(chartDataFromBody(latest.body), data)) return;
-      await state.saveCardPatch(card.id, { body: data });
+      const expectedRev = baseRevRef.current;
+      const ok = await state.saveCardPatch(card.id, { body: data }, expectedRev);
+      if (ok) {
+        const saved = useAtrium.getState().cards.find((item) => item.id === card.id);
+        if (saved) baseRevRef.current = saved.rev;
+      }
     });
   }
 

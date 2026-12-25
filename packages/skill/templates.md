@@ -11,7 +11,7 @@ Templates are snapshots of a Board's Cards, Frames, edges and diagram graphs cop
 | `plan` | Plan | Work · plan | Heading "Goal", notes for outcome, milestones and findings, and an open question (5 Cards) |
 | `research` | Research | Work · research | Heading "Research question", question, source, findings note and recommendation decision (5 Cards) |
 | `decision` | Decision | Work · decision | Heading "Decision", question, options note, final decision and source Card (5 Cards) |
-| `tracker` | Tracker | Work · plan | Four Frame Cards as status columns (Todo, In progress, Blocked, Done) with one starter Card per column; counts derive from Card statuses (9 Cards) |
+| `tracker` | Tracker | Work · plan | Four Frame Cards as status columns (Todo, In progress, Blocked, Done) with five starter Cards: two in Todo and one each in In progress, Blocked and Done; counts derive from Card statuses (9 Cards) |
 | `temporary` | Temporary | Brain or Work | Heading "Scratch", throwaway note, question, next step and link placeholder; marked Temporary so it archives after 7 days without activity unless kept (5 Cards) |
 
 `tracker` and `temporary` are built-in Templates in addition to the five Board types. `map` is reserved for the Garden's fixed Map Board and never appears in the New board menu.

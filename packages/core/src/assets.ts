@@ -188,7 +188,7 @@ function sniffMime(bytes: Uint8Array): string | null {
 /** Normalize a declared media type, reject active content and enforce the strict MIME allowlist. */
 export function normalizeMime(raw: string | null | undefined, bytes: Uint8Array): string {
   const rawValue = (raw ?? "").trim();
-  if (rawValue.length > 300 || !RAW_MIME_RE.test(rawValue)) {
+  if (rawValue.length > 300 || (rawValue.length > 0 && !RAW_MIME_RE.test(rawValue))) {
     throw new AssetError("invalid", "Content type is not a valid media type.");
   }
   const declared = rawValue.split(";")[0]?.trim().toLowerCase() ?? "";

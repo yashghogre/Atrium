@@ -169,7 +169,11 @@ test("diagram MCP tools cover icons, shapes, nested groups, legends, notes, them
     ["non-group parent", [{ kind: "note", parentId: "api" }]],
   ];
   for (const [label, nodes] of invalidAdds) {
-    const response = await callAddDiagramNodes(session, { diagram_id: diagramId, nodes });
+    const response = await callAddDiagramNodes(session, {
+      diagram_id: diagramId,
+      nodes,
+      expected_rev: 2,
+    });
     expect(response.isError, label).toBe(true);
     expect(["invalid", "not_found"], label).toContain(response.error?.code ?? "");
   }
@@ -182,7 +186,11 @@ test("diagram MCP tools cover icons, shapes, nested groups, legends, notes, them
     ["bad style", [{ from: "api", to: "db", style: { line: "dotted" } }], "invalid"],
   ];
   for (const [label, edges, code] of invalidConnects) {
-    const response = await callConnectDiagramNodes(session, { diagram_id: diagramId, edges });
+    const response = await callConnectDiagramNodes(session, {
+      diagram_id: diagramId,
+      edges,
+      expected_rev: 2,
+    });
     expect(response.isError, label).toBe(true);
     expect(response.error?.code, label).toBe(code);
   }
@@ -263,10 +271,14 @@ test("diagram MCP tools cover icons, shapes, nested groups, legends, notes, them
   const invalidTheme = await callSetDiagramTheme(session, {
     diagram_id: diagramId,
     preset: "neon",
+    expected_rev: 6,
   });
   expect(invalidTheme.isError).toBe(true);
   expect(invalidTheme.error?.code).toBe("invalid");
-  const emptyTheme = await callSetDiagramTheme(session, { diagram_id: diagramId });
+  const emptyTheme = await callSetDiagramTheme(session, {
+    diagram_id: diagramId,
+    expected_rev: 6,
+  });
   expect(emptyTheme.isError).toBe(true);
   expect(emptyTheme.error?.code).toBe("invalid");
   const staleTheme = await callSetDiagramTheme(session, {

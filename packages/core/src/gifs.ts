@@ -309,15 +309,17 @@ function isBlockedIpv6(address: string): boolean {
   ) {
     return isBlockedIpv4(bytes.slice(12));
   }
-  if ((bytes[0]! & 0xfe) === 0xfc) return true; // fc00::/7 unique local
-  if (bytes[0] === 0xfe && ((bytes[1]! & 0xc0) === 0x80 || (bytes[1]! & 0xc0) === 0xc0)) {
+  const first = bytes[0] ?? 0;
+  const second = bytes[1] ?? 0;
+  if ((first & 0xfe) === 0xfc) return true; // fc00::/7 unique local
+  if (first === 0xfe && ((second & 0xc0) === 0x80 || (second & 0xc0) === 0xc0)) {
     return true; // fe80::/10 link-local and fec0::/10 site-local
   }
-  if (bytes[0] === 0xff) return true; // multicast
-  if (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8) {
+  if (first === 0xff) return true; // multicast
+  if (first === 0x20 && second === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8) {
     return true; // documentation 2001:db8::/32
   }
-  if (bytes[0] === 0x01 && bytes[1] === 0x00 && bytes.slice(2, 8).every((byte) => byte === 0)) {
+  if (first === 0x01 && second === 0x00 && bytes.slice(2, 8).every((byte) => byte === 0)) {
     return true; // discard-only 100::/64
   }
   return false;

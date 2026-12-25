@@ -10,7 +10,7 @@ Atrium vocabulary: a Garden holds fixed Spaces; Spaces hold Boards; Boards hold 
 - Brain and Work hold any number of typed Boards. Archive holds archived Boards whole and they stay searchable.
 - Boards never nest. Portals are Cards that link to another Board by `target_board_id`.
 - Board order is explicit inside each Space.
-- Any Board except Map can carry the Temporary flag: it moves to Archive after 7 days without activity unless someone presses Keep. Keeping clears the flag and leaves it as a normal Board.
+- Only active Brain and Work Boards can carry the Temporary flag: Map, Inbox and archived Boards reject it. A Temporary Board moves to Archive after 7 days without activity unless someone presses Keep. Keeping clears the flag and leaves it as a normal Board.
 
 ## Frames
 
@@ -38,7 +38,7 @@ Atrium vocabulary: a Garden holds fixed Spaces; Spaces hold Boards; Boards hold 
 
 ## Revisions and safety
 
-- Every Board, Card and edge carries a `rev`. Updates require `expected_rev`; a mismatch fails with `stale_rev` and changes nothing.
+- Every Board, Card, edge and Diagram carries a `rev`. Updates and deletes require `expected_rev` (creating a new Board, Card, edge, Diagram or Mermaid import needs none); a missing value fails with `invalid`, and a mismatch fails with `stale_rev` and changes nothing.
 - Each mutating MCP call runs in one transaction, bumps the affected revisions, appends one change row with actor and minimal patch, and is one undo step.
 - Camera saves and Temporary Board touches bump the Board revision without appending a change row.
 - The change log is read with `changes_since(rev, board_id?)`.

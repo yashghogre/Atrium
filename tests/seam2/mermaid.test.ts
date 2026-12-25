@@ -178,6 +178,7 @@ test("apply_mermaid diffs by stable IDs, keeps positions, reports inline-able er
   const missing = await callApplyMermaid(session, {
     diagram_id: "missing-diagram",
     source: "flowchart TB\n  a --> b",
+    expected_rev: 4,
   });
   expect(missing.isError).toBe(true);
   expect(missing.error?.code).toBe("not_found");
@@ -320,12 +321,14 @@ test("import_mermaid creates native and read-only Diagram Cards with persisted r
     const nativeEdit = await callAddDiagramNodes(session, {
       diagram_id: imported.result?.diagram_id ?? "",
       nodes: [{ label: "Nope" }],
+      expected_rev: 1,
     });
     expect(nativeEdit.isError).toBe(true);
     expect(nativeEdit.error?.code).toBe("invalid");
     const applyToReadOnly = await callApplyMermaid(session, {
       diagram_id: imported.result?.diagram_id ?? "",
       source: flowSource,
+      expected_rev: 1,
     });
     expect(applyToReadOnly.isError).toBe(true);
     expect(applyToReadOnly.error?.code).toBe("invalid");

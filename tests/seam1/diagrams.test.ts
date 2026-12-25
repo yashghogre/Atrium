@@ -410,7 +410,7 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
   for (const [label, body, status, code] of badConnects) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/edges`, {
       method: "POST",
-      body,
+      body: { expected_rev: 2, ...(body as Record<string, unknown>) },
     });
     expect(response.status, label).toBe(status);
     expect(response.body.error.code, label).toBe(code);
@@ -454,7 +454,7 @@ test("rejects invalid diagram graphs, dangling endpoints and stale revisions wit
   for (const [label, body, status, code] of badUpdates) {
     const response = await ws.api<ErrorBody>(open, `/api/diagrams/${id}/nodes`, {
       method: "PATCH",
-      body,
+      body: { expected_rev: 4, ...(body as Record<string, unknown>) },
     });
     expect(response.status, label).toBe(status);
     expect(response.body.error.code, label).toBe(code);
@@ -571,6 +571,7 @@ test("Tidy layout runs on all or selected nodes, is deterministic and undoable i
   const added = await ws.api<{ diagram: DiagramDto }>(open, `/api/diagrams/${id}/nodes`, {
     method: "POST",
     body: {
+      expected_rev: 1,
       nodes: [
         { id: "a", shape: "box", label: "A", x: 400, y: 300, w: 140, h: 52 },
         { id: "b", shape: "diamond", label: "B", x: 410, y: 310, w: 150, h: 84 },
@@ -582,6 +583,7 @@ test("Tidy layout runs on all or selected nodes, is deterministic and undoable i
   await ws.api(open, `/api/diagrams/${id}/edges`, {
     method: "POST",
     body: {
+      expected_rev: 2,
       edges: [
         { id: "e1", from: "a", to: "b" },
         { id: "e2", from: "b", to: "c" },
@@ -891,4 +893,41 @@ test("diagram element deletes require an actor-bound confirmation token that exp
   expect(deleted.status).toBe(200);
   expect(deleted.body.rev).toBe(3);
   expect((await getDiagram(open, diagram.id)).graph.nodes.map((node) => node.id)).toEqual(["b"]);
+});
+
+test("existing Diagram mutations require expected_rev", async () => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boardId = await mapBoardId(open);
+  const { diagram } = await createDiagram(open, boardId);
+  const id = diagram.id;
+  const calls: Array<[string, string, string, Record<string, unknown>]> = [
+    ["add nodes", "POST", `/api/diagrams/${id}/nodes`, { nodes: [{ label: "A" }] }],
+    [
+      "update nodes",
+      "PATCH",
+      `/api/diagrams/${id}/nodes`,
+      { nodes: [{ id: "n1", patch: { label: "A" } }] },
+    ],
+    ["connect edges", "POST", `/api/diagrams/${id}/edges`, { edges: [{ from: "a", to: "b" }] }],
+    [
+      "update edges",
+      "PATCH",
+      `/api/diagrams/${id}/edges`,
+      { edges: [{ id: "e1", patch: { label: "x" } }] },
+    ],
+    ["delete elements", "DELETE", `/api/diagrams/${id}/elements`, { ids: ["n1"], dry_run: true }],
+    ["layout", "POST", `/api/diagrams/${id}/layout`, { direction: "LR" }],
+    ["apply mermaid", "POST", `/api/diagrams/${id}/mermaid`, { source: "flowchart TB\n a --> b" }],
+    ["set theme", "PATCH", `/api/diagrams/${id}/theme`, { preset: "bold" }],
+  ];
+  for (const [label, method, path, body] of calls) {
+    const response = await ws.api<ErrorBody>(open, path, { method, body });
+    expect(response.status, label).toBe(400);
+    expect(response.body.error.code, label).toBe("invalid");
+    expect(response.body.error.message.toLowerCase(), label).toContain("expected_rev");
+  }
+  const after = await getDiagram(open, id);
+  expect(after.rev).toBe(1);
+  expect(after.graph).toEqual({ nodes: [], edges: [] });
 });

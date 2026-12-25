@@ -162,6 +162,7 @@ test("validate_board is clean, stable, read-only and works in read-only Gardens"
   if (!diagramId) throw new Error("Expected diagram id");
   const added = await callAddDiagramNodes(session, {
     diagram_id: diagramId,
+    expected_rev: 1,
     nodes: [
       { id: "g1", kind: "group", label: "Group", x: 20, y: 20, w: 460, h: 260 },
       { id: "a", kind: "shape", shape: "box", label: "A", x: 50, y: 60, parentId: "g1" },
@@ -803,6 +804,7 @@ test("validate_board reports layout overlap warnings only for overlapping siblin
   if (!diagramId || !diagramCardId) throw new Error("Expected diagram");
   const added = await callAddDiagramNodes(session, {
     diagram_id: diagramId,
+    expected_rev: 1,
     nodes: [
       { id: "g1", kind: "group", label: "Group", x: 20, y: 20, w: 500, h: 320 },
       {

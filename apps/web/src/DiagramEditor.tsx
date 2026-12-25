@@ -195,6 +195,8 @@ function groupDepth(graph: DiagramDto["graph"], node: DiagramNode): number {
 export function DiagramEditor({ card }: DiagramEditorProps) {
   const token = useAtrium((state) => state.token);
   const syncTick = useAtrium((state) => state.syncTick);
+  const selectedCardId = useAtrium((state) => state.selectedCardId);
+  const cardSelected = selectedCardId === card.id;
   const [diagram, setDiagram] = useState<DiagramDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -254,6 +256,44 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   useEffect(() => {
     return () => dragCleanupRef.current?.();
   }, []);
+
+  // Publish the live diagram and node selection for get_context while this Diagram is active.
+  const loadedDiagramId = diagram?.id ?? null;
+  useEffect(() => {
+    if (!loadedDiagramId) return;
+    const state = useAtrium.getState();
+    if (selectedNodeIds.length > 0 || cardSelected) {
+      state.setDiagramSelection(loadedDiagramId, selectedNodeIds);
+    } else if (state.selectedDiagramId === loadedDiagramId) {
+      state.setDiagramSelection(null, []);
+    }
+  }, [loadedDiagramId, selectedNodeIds, cardSelected]);
+
+  // Clear this Diagram's published selection on unmount (Board switch / card removed).
+  useEffect(() => {
+    return () => {
+      const state = useAtrium.getState();
+      if (diagramRef.current && state.selectedDiagramId === diagramRef.current.id) {
+        state.setDiagramSelection(null, []);
+      }
+    };
+  }, []);
+
+  // Selecting another Card leaves the Diagram selection behind; drop local node selection too.
+  const previousCardIdRef = useRef<string | null>(selectedCardId);
+  useEffect(() => {
+    const previous = previousCardIdRef.current;
+    previousCardIdRef.current = selectedCardId;
+    if (
+      selectedCardId !== previous &&
+      selectedCardId !== null &&
+      selectedCardId !== card.id &&
+      selectedNodeIds.length > 0
+    ) {
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(null);
+    }
+  }, [selectedCardId, card.id, selectedNodeIds.length]);
 
   useEffect(() => {
     if (!editingNodeId) return;

@@ -1,14 +1,18 @@
 # Revisions, change log, undo and live updates
 
 Atrium writes through the single local daemon. Every row that can be edited carries a `rev`
-number, and every mutating batch appends one row to the Garden's `changes` table.
+number, and every mutating document batch (Boards, Cards, edges, Diagrams) appends one row
+to the Garden's `changes` table. Explicit unlogged-cache exceptions are listed under
+"Logging exceptions" below.
 
 ## Revisions (compare-and-swap)
 
 - Creates start at `rev: 1` and need no `expected_rev`.
-- Updating or deleting an existing Board, Card or edge requires `expected_rev` (the loaded
-  revision). A missing value is a structured `invalid`; a mismatch is a structured
-  `stale_rev` and leaves data unchanged.
+- Updating or deleting an existing Board, Card, edge or Diagram requires `expected_rev`
+  (the loaded revision). Board/Card/edge patches and diagram mutations enforce it at HTTP
+  and MCP; creates and Mermaid imports, which create a new Diagram, need none. A missing
+  value is a structured `invalid`; a mismatch is a structured `stale_rev` and leaves data
+  unchanged.
 - A successful update bumps `rev`. Card deletes detach Frame members (bumping their `rev`)
   and remove incident edges in the same transaction.
 - Camera saves (`PATCH /api/boards/:id/camera`) also require `expected_rev` and bump the
@@ -36,8 +40,27 @@ order before/after so it can be inverted exactly.
 - Read it with `GET /api/gardens/:id/changes?since=<changeRev>` (optional `board_id`, `limit`)
   or MCP `changes_since`.
 
-Rows affected by a batch include Cards moved with a Frame, detached Frame members, and
-incident edges removed with a Card.
+Rows affected by a batch include Cards moved with a Frame, detached Frame members,
+incident edges removed with a Card, and Diagram rows copied from a user Template or
+edited in place.
+
+## Logging exceptions
+
+These writes are intentionally outside the change log and undo history:
+
+- **Assets and custom SVG icons** (`POST /api/gardens/:id/assets`, GIF cache, GIF pack,
+  `POST /api/gardens/:id/icons/upload` and the flat `/api/icons/upload` route) are
+  content-addressed caches deduped by SHA-256 or sanitized name. They store bytes/SVG without
+  a change-log row, revision bump, undo step or WebSocket change event; removing every Card
+  that references an Asset never deletes the cached bytes in v0.1.0. Card/icon-attachment
+  writes themselves (for example `gifAssetId` on a Diagram, or a Card referencing an Asset)
+  still log and broadcast as normal domain edits.
+- **Camera saves** (`PATCH /api/boards/:id/camera`) bump the Board `rev` and broadcast a
+  `board.camera` event without a change-log row.
+- **Temporary Board touches** bump the Board `rev` and broadcast `board.touch` without a
+  change-log row (expiry itself is logged as `board.expire` by `system`).
+- **Read-only switch and template save** log and broadcast (`garden.settings.update`,
+  `template.save`) but are not invertible document edits, as described below.
 
 ## Revert and undo
 
@@ -73,4 +96,6 @@ stays, the Card updates to the new server revision, and a banner offers **Show a
 version** (replace the editor with the server text and adopt its revision) or **Keep mine**
 (keep the draft and adopt the current revision so the next save is an explicit overwrite).
 Saving always sends `expected_rev`; a stale save surfaces the same banner and never silently
-overwrites.
+overwrites. The Chart inspector captures the Card revision when its editing session begins and
+sends that `expected_rev` on every save; a stale save shows the Board error banner, resyncs and
+leaves the draft unsaved instead of overwriting a concurrent agent edit.

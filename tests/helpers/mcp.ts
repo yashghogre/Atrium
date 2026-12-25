@@ -651,7 +651,7 @@ export function callAddDiagramNodes(
   args: {
     diagram_id: string;
     nodes: Array<Record<string, unknown>>;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<AddDiagramNodesResult>> {
@@ -663,7 +663,7 @@ export function callUpdateDiagramNodes(
   args: {
     diagram_id: string;
     nodes: Array<Record<string, unknown>>;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<AddDiagramNodesResult>> {
@@ -675,7 +675,7 @@ export function callConnectDiagramNodes(
   args: {
     diagram_id: string;
     edges: Array<Record<string, unknown>>;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<ConnectDiagramNodesResult>> {
@@ -689,7 +689,7 @@ export function callDeleteDiagramElements(
     ids: string[];
     dry_run?: boolean;
     confirmation_token?: string;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<DeleteDiagramElementsResult>> {
@@ -727,7 +727,7 @@ export function callLayoutDiagram(
     algorithm?: string;
     direction?: string;
     scope?: unknown;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<LayoutDiagramResult>> {
@@ -778,7 +778,7 @@ export function callApplyMermaid(
   args: {
     diagram_id: string;
     source: string;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<ApplyMermaidResult>> {
@@ -805,7 +805,7 @@ export function callSetDiagramTheme(
     diagram_id: string;
     preset?: string;
     typeface?: string;
-    expected_rev?: number;
+    expected_rev: number;
     garden_id?: string;
   },
 ): Promise<ToolCallOutcome<SetDiagramThemeResult>> {

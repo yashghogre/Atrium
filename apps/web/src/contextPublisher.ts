@@ -3,12 +3,6 @@ import { useAtrium } from "./store";
 
 const CONTEXT_DEBOUNCE_MS = 100;
 
-/** Optional diagram selection fields that the diagram editor publishes when present. */
-interface DiagramSelectionState {
-  selectedDiagramId?: string | null;
-  selectedDiagramNodeIds?: string[];
-}
-
 /**
  * Publish the live UI context (active Board, selected Cards, camera, diagram selection) to
  * daemon memory so agents can read it with get_context. Best-effort: failures never block
@@ -22,14 +16,11 @@ export function startContextPublisher(token: string): () => void {
     const state = useAtrium.getState();
     const gardenId = state.gardenId;
     if (!gardenId || !state.activeBoard) return;
-    const diagramState = state as typeof state & DiagramSelectionState;
     const payload = {
       board_id: state.activeBoard.id,
       selected_card_ids: state.selectedCardId ? [state.selectedCardId] : [],
-      selected_diagram_id: diagramState.selectedDiagramId ?? null,
-      selected_diagram_node_ids: Array.isArray(diagramState.selectedDiagramNodeIds)
-        ? diagramState.selectedDiagramNodeIds
-        : [],
+      selected_diagram_id: state.selectedDiagramId,
+      selected_diagram_node_ids: state.selectedDiagramNodeIds,
       camera: state.camera,
     };
     const key = JSON.stringify({ gardenId, payload });

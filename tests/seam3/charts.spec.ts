@@ -315,3 +315,81 @@ test("chart cards select, drag, resize, rotate and delete with the card handles 
   await expect(reloaded).toBeHidden();
   await expect(page.getByRole("heading", { name: "This board is empty" })).toBeVisible();
 });
+
+test("chart inspector sends its base revision and surfaces a stale save instead of overwriting an agent edit", async ({
+  page,
+}) => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<{ boards: Array<{ id: string; space: string }> }>(
+    open,
+    `/api/gardens/${open.gardenId}/boards`,
+  );
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const seeded = await ws.api<{
+    cards: Array<{ id: string; rev: number }>;
+  }>(open, `/api/boards/${map.id}/cards`, {
+    method: "POST",
+    body: {
+      cards: [
+        {
+          kind: "chart",
+          body: {
+            chartType: "bar",
+            columns: ["Stage", "Count"],
+            rows: [{ label: "Plan", value: 4 }],
+          },
+          x: 120,
+          y: 120,
+          w: 360,
+          h: 260,
+        },
+      ],
+    },
+  });
+  const card = seeded.body.cards[0];
+  if (!card) throw new Error("Expected seeded chart card");
+
+  await page.goto(open.url.toString());
+  const chartCard = page.getByRole("article", { name: /^Chart card: bar chart$/ });
+  await expect(chartCard).toBeVisible();
+  await chartCard.click();
+  const inspector = page.getByRole("complementary", { name: "Card inspector" });
+  await expect(inspector.getByLabel("Label column")).toHaveValue("Stage");
+
+  // Another session updates the chart while the inspector stays open on the old revision.
+  const agentData = {
+    chartType: "bar",
+    columns: ["Agent", "Total"],
+    rows: [{ label: "Deploy", value: 9 }],
+  };
+  const agentWrite = await ws.api<{ card: { rev: number } }>(open, `/api/cards/${card.id}`, {
+    method: "PATCH",
+    headers: {
+      "x-atrium-actor-kind": "agent",
+      "x-atrium-actor": encodeURIComponent("Chart Agent"),
+    },
+    body: { patch: { body: agentData }, expected_rev: card.rev },
+  });
+  expect(agentWrite.status).toBe(200);
+  expect(agentWrite.body.card.rev).toBe(card.rev + 1);
+
+  const conflict = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname === `/api/cards/${card.id}` &&
+      response.status() === 409,
+  );
+  await inspector.getByLabel("Label column").fill("Person");
+  await inspector.getByLabel("Label column").press("Enter");
+  expect((await conflict).status()).toBe(409);
+
+  const serverCard = await ws.api<{ card: { body: typeof agentData; rev: number } }>(
+    open,
+    `/api/cards/${card.id}`,
+  );
+  expect(serverCard.body.card).toMatchObject({ body: agentData, rev: card.rev + 1 });
+  await expect(page.getByText(/Couldn't save the card/)).toBeVisible();
+  await expect(inspector.getByLabel("Label column")).toHaveValue("Person");
+});

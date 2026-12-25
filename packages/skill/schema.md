@@ -22,7 +22,7 @@
 | `search` | `query`, `garden_id?`, `board_id?`, `kinds?`, `tags?`, `limit?` | Compact matches with ids, kinds, status, tags and snippets |
 | `get_node` | `id`, `garden_id?` | Full Card: kind, body, geometry, style, status, tags, source link, rev, updated_at/updated_by, edges, backlinks, neighbours, media metadata, diagram graph |
 | `get_subgraph` | `id`, `depth?` (1–2, default 1), `garden_id?` | Connected Cards (compact), induced edges, diagram graphs for diagram Cards found, counts |
-| `get_diagram` | `diagram_id` | Graph JSON, Mermaid source, theme, rev and `read_only` (true for sequence, ER, BPMN and class imports) |
+| `get_diagram` | `diagram_id`, `garden_id?` | Graph JSON, Mermaid source, theme, rev and `read_only` (true for sequence, ER, BPMN and class imports) |
 | `get_media` | `asset_id`, `garden_id?` | Asset metadata and image content for images and GIFs |
 | `changes_since` | `rev`, `board_id?`, `garden_id?` | Changes after `rev`: actor, actor_kind, op, board_id, node_id, invertible patch, created_at, reverted_by_rev |
 | `search_icons`, `search_gifs` | query | Curated Iconify-style icon names plus uploaded custom icons / online GIF results |
@@ -35,7 +35,7 @@
 `create_board`, `update_board`, `create_nodes`, `update_nodes`, `delete_nodes`, `create_edges`, `delete_edges`, `patch_board`, `revert_change`, `cache_gif`, `create_garden`.
 
 - Writes return `{ ok, ids, rev, summary }` (and `change_rev` where applicable).
-- Updates need `expected_rev`. Batch writes run in one transaction with one change row and one undo step.
+- Updates and deletes need `expected_rev` (on the call or, for node/edge updates, on every item); creating new items needs none. Batch writes run in one transaction with one change row and one undo step.
 - Destructive tools (`delete_nodes`, `delete_edges`, `delete_diagram_elements`, `revert_change`) accept `dry_run: true`, which returns a summary plus a short-lived single-use `confirmation_token`; the real call requires that token and the same targets/rev. Invalid, expired, reused, mismatched or stale tokens fail structured without changing data.
 
 ### Diagram
@@ -44,7 +44,8 @@
 
 - Native types: flowchart, architecture, freeform. Import/render-only: sequence, er, bpmn, class (`get_diagram` returns `read_only: true`, an empty graph and the persisted Mermaid as `mermaid`/`source_text`).
 - `import_mermaid(board_id, source, { title?, x?, y? })` creates a new Diagram Card: `flowchart`/`graph` headers import as flowchart, `architecture-beta` as architecture, a leading `%% freeform` comment plus flowchart/graph as freeform; `sequenceDiagram`, `erDiagram`, `classDiagram` import read-only; a leading `%% bpmn` comment followed by a valid flowchart/graph imports read-only as bpmn. Invalid source returns `invalid` and creates nothing.
-- `apply_mermaid(diagram_id, source, expected_rev?)` parses, diffs by stable node/edge ids (existing edges may be written `from e1@--> to`), keeps untouched node positions, sizes, routing and decorations, auto-places new nodes, updates Mermaid theme/style lines and applies as one undoable change row. Syntax errors return `invalid` with a line number and leave the diagram unchanged.
+- Existing-Diagram mutations (`add_diagram_nodes`, `update_diagram_nodes`, `connect_diagram_nodes`, `delete_diagram_elements`, `apply_mermaid`, `layout_diagram`, `set_diagram_theme`) require `expected_rev`; `create_diagram` and `import_mermaid` create a new Diagram and need none. A missing `expected_rev` fails with `invalid`; a mismatch fails with `stale_rev`.
+- `apply_mermaid(diagram_id, source, expected_rev)` parses, diffs by stable node/edge ids (existing edges may be written `from e1@--> to`), keeps untouched node positions, sizes, routing and decorations, auto-places new nodes, updates Mermaid theme/style lines and applies as one undoable change row. Syntax errors return `invalid` with a line number and leave the diagram unchanged.
 - Graph shape: nodes `{ id, kind, label, icon?, shape?, text?, items?, x, y, w, h, parentId?, gifAssetId?, style? }`; edges `{ id, from, to, label?, style?, arrow?, routing?, gifAssetId?, override? }`.
 - Node kinds: `shape` (`box`, `diamond`, `pill`, `cylinder`, `document`, `cloud`), `icon` (Iconify name such as `logos:postgres`, or `custom:<id>` from a custom SVG upload), `group` (nested containers via `parentId`; moving a group moves descendants), `legend` (`label` + `items[]`), `note` (`label` + `text`). Only shapes and icons can be connected by edges.
 - Theme: `set_diagram_theme` sets color preset (`pastel`, `bold`, `outline`) and typeface (`rough`, `clean`, `mono`). Per-element `style`/`override` values take precedence and Mermaid export carries `classDef`/`style`/`linkStyle`.
