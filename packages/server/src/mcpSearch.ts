@@ -2,23 +2,7 @@ import type { SearchResponse } from "@atrium/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { CardToolDeps } from "./mcpCards";
-import { ToolError, type ToolErrorCode } from "./toolError";
-
-interface ToolResult {
-  [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-}
-
-function errorResult(error: unknown): ToolResult {
-  const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
-  };
-}
+import { errorResult } from "./mcpTool";
 
 /** Register `search`: compact full-text search scoped to one Garden. */
 export function registerSearchTools(server: McpServer, deps: CardToolDeps): void {

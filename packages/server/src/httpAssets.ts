@@ -1,62 +1,21 @@
-import { existsSync } from "node:fs";
 import {
   AssetError,
   assertAssetId,
-  type GardenRecord,
-  type GardenStore,
   getGarden,
   listAssets,
-  listGardens,
-  openGardenStore,
   readAssetBytes,
   readAssetMeta,
   storeAsset,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
-function registeredStores(ctx: DaemonContext): GardenStore[] {
-  const stores: GardenStore[] = [];
-  for (const garden of listGardens()) {
-    const store = storeForGarden(ctx, garden);
-    if (store) stores.push(store);
-  }
-  return stores;
-}
-
-function assetErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof AssetError)) return null;
-  return jsonError(error.code === "invalid" ? 400 : 404, error.code, error.message);
-}
+import {
+  decodePart,
+  errorResponse,
+  json,
+  jsonError,
+  registeredStores,
+  storeForGarden,
+} from "./httpShared";
 
 function optionalInt(url: URL, name: string): number | null {
   const raw = url.searchParams.get(name);
@@ -204,7 +163,7 @@ export async function handleAssetRoute(
 
     return null;
   } catch (error) {
-    const response = assetErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

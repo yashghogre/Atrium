@@ -1,44 +1,20 @@
-import { existsSync } from "node:fs";
 import {
-  type GardenRecord,
-  type GardenStore,
   getGarden,
   listBuiltinTemplates,
   listUserTemplates,
-  openGardenStore,
   saveBoardAsTemplate,
   UserTemplateError,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
-import { cardErrorResponse, decodePart, findStoreForBoard, readJsonObject } from "./httpCards";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
-function templateErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof UserTemplateError)) return null;
-  const status = error.code === "invalid" ? 400 : error.code === "not_found" ? 404 : 409;
-  return jsonError(status, error.code, error.message);
-}
+import {
+  decodePart,
+  errorResponse,
+  findStoreForBoard,
+  json,
+  jsonError,
+  readJsonObject,
+  storeForGarden,
+} from "./httpShared";
 
 /** Saved Template routes: list a Garden's built-in + user templates, save a Board as one. */
 export async function handleTemplateRoute(
@@ -81,10 +57,8 @@ export async function handleTemplateRoute(
 
     return null;
   } catch (error) {
-    const templateResponse = templateErrorResponse(error);
-    if (templateResponse) return templateResponse;
-    const cardResponse = cardErrorResponse(error);
-    if (cardResponse) return cardResponse;
+    const response = errorResponse(error);
+    if (response) return response;
     throw error;
   }
 }

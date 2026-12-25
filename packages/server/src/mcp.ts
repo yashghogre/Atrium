@@ -20,6 +20,7 @@ import { registerRenderTools } from "./mcpRender";
 import { registerSearchTools } from "./mcpSearch";
 import { registerUnderstandingTools } from "./mcpUnderstand";
 import { registerValidationTools } from "./mcpValidate";
+import { errorResult } from "./mcpTool";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
@@ -87,18 +88,6 @@ async function apiRequest<T>(
   }
   if (!payload) throw new ToolError("internal", "Daemon returned an empty response.");
   return payload;
-}
-
-function errorResult(error: unknown): {
-  isError: true;
-  content: Array<{ type: "text"; text: string }>;
-} {
-  const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
-  };
 }
 
 function spaceLabel(space: string): string {

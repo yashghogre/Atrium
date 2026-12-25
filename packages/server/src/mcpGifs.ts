@@ -2,7 +2,7 @@ import type { AssetMetaDto } from "@atrium/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { CardToolDeps } from "./mcpCards";
-import { ToolError, type ToolErrorCode } from "./toolError";
+import { errorResult } from "./mcpTool";
 
 interface GifSearchResult {
   id: string;
@@ -23,18 +23,6 @@ interface GifSearchResponse {
 interface GifCacheResponse {
   asset: AssetMetaDto;
   deduped: boolean;
-}
-
-function errorResult(error: unknown): {
-  isError: true;
-  content: Array<{ type: "text"; text: string }>;
-} {
-  const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
-  };
 }
 
 /** Register online GIF search and cache tools backed by the daemon's provider settings. */

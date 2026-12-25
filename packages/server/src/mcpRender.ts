@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { CardToolDeps } from "./mcpCards";
 import type { DaemonRuntime } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
+import { errorResult } from "./mcpTool";
 
 type RenderTargetType = "board" | "card" | "diagram";
 
@@ -158,18 +159,6 @@ function parseScale(options: unknown): number {
     throw new ToolError("invalid", "options.scale must be a positive finite number.");
   }
   return scale;
-}
-
-function errorResult(error: unknown): {
-  isError: true;
-  content: Array<{ type: "text"; text: string }>;
-} {
-  const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
-  };
 }
 
 function pngBlock(png: Uint8Array): { type: "image"; data: string; mimeType: string } {

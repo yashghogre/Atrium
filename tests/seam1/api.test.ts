@@ -182,6 +182,22 @@ test("daemon requires the token on HTTP and WebSocket endpoints and keeps its ru
   expect(statSync(ws.runtimeFile()).mode & 0o777).toBe(0o600);
 });
 
+test("malformed percent-encoded path parts return a structured 400 instead of a 500", async () => {
+  const garden = ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  for (const apiPath of [
+    "/api/gardens/%E0%A4%A/boards",
+    `/api/boards/%E0%A4%A`,
+    `/api/cards/%E0%A4%A`,
+    `/api/gardens/${garden.id}/settings`.replace(garden.id, "%E0%A4%A"),
+  ]) {
+    const response = await ws.api<ApiErrorBody>(open, apiPath);
+    expect(response.status, apiPath).toBe(400);
+    expect(response.body.error.code, apiPath).toBe("invalid");
+    expect(response.body.error.message.length, apiPath).toBeGreaterThan(0);
+  }
+});
+
 test("open starts one loopback daemon that lists Gardens, Map and Inbox boards, and board details", async () => {
   const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");

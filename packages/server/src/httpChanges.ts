@@ -1,59 +1,7 @@
-import { existsSync } from "node:fs";
-import {
-  type GardenRecord,
-  type GardenStore,
-  getGarden,
-  HistoryError,
-  listChanges,
-  openGardenStore,
-  revertChange,
-  undoPersonChange,
-} from "@atrium/core";
+import { getGarden, HistoryError, listChanges, revertChange, undoPersonChange } from "@atrium/core";
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
-function historyErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof HistoryError)) return null;
-  const status =
-    error.code === "invalid"
-      ? 400
-      : error.code === "forbidden"
-        ? 403
-        : error.code === "not_found"
-          ? 404
-          : 409;
-  return jsonError(status, error.code, error.message);
-}
+import { decodePart, errorResponse, json, jsonError, storeForGarden } from "./httpShared";
 
 function parseNonNegativeInt(raw: string | null, name: string): number | undefined {
   if (raw === null || raw === "") return undefined;
@@ -151,7 +99,7 @@ export async function handleChangeRoute(
 
     return null;
   } catch (error) {
-    const response = historyErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

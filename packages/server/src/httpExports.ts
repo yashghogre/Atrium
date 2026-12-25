@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
 import {
   diagramExists,
-  ExportError,
   type ExportFile,
   exportBoard,
   exportDiagram,
@@ -10,36 +8,15 @@ import {
   type GardenStore,
   getGarden,
   listGardens,
-  openGardenStore,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
-import { findGardenForBoard } from "./httpCards";
-
-function jsonError(status: number, code: string, message: string): Response {
-  return new Response(JSON.stringify({ error: { code, message } }), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
+import {
+  decodePart,
+  errorResponse,
+  findGardenForBoard,
+  jsonError,
+  storeForGarden,
+} from "./httpShared";
 
 function fileResponse(file: ExportFile, kind: "board" | "garden" | "diagram"): Response {
   const safeName = file.filename.replace(/["\\\r\n]/g, "_");
@@ -55,11 +32,6 @@ function fileResponse(file: ExportFile, kind: "board" | "garden" | "diagram"): R
       "x-atrium-export": kind,
     },
   });
-}
-
-function exportErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof ExportError)) return null;
-  return jsonError(error.code === "invalid" ? 400 : 404, error.code, error.message);
 }
 
 function findGardenForDiagram(
@@ -130,7 +102,7 @@ export async function handleExportRoute(
 
     return null;
   } catch (error) {
-    const response = exportErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

@@ -1,15 +1,10 @@
-import { existsSync } from "node:fs";
 import {
   assertGardenWritable,
-  BoardError,
   CardError,
   deleteCards,
   deleteEdges,
-  type GardenRecord,
-  type GardenStore,
   getGarden,
   getGardenSettings,
-  openGardenStore,
   parseCardDeleteTargets,
   parseEdgeDeleteTargets,
   patchBoard,
@@ -17,44 +12,17 @@ import {
   previewEdgeDeletes,
   setGardenReadOnly,
 } from "@atrium/core";
-import { ConfirmationError } from "./confirmations";
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
-import { cardErrorResponse, decodePart, findGardenForBoard, readJsonObject } from "./httpCards";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
-function boardErrorResponse(error: BoardError): Response {
-  const status =
-    error.code === "invalid"
-      ? 400
-      : error.code === "forbidden"
-        ? 403
-        : error.code === "not_found"
-          ? 404
-          : 409;
-  return jsonError(status, error.code, error.message);
-}
+import {
+  decodePart,
+  errorResponse,
+  findGardenForBoard,
+  json,
+  jsonError,
+  readJsonObject,
+  storeForGarden,
+} from "./httpShared";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -190,12 +158,8 @@ export async function handleControlRoute(
 
     return null;
   } catch (error) {
-    if (error instanceof ConfirmationError) {
-      return jsonError(error.code === "forbidden" ? 403 : 400, error.code, error.message);
-    }
-    if (error instanceof BoardError) return boardErrorResponse(error);
-    const cardResponse = cardErrorResponse(error);
-    if (cardResponse) return cardResponse;
+    const response = errorResponse(error);
+    if (response) return response;
     throw error;
   }
 }

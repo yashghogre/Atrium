@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { CardToolDeps } from "./mcpCards";
 import type { DaemonRuntime } from "./runtime";
+import { errorResult } from "./mcpTool";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
 function mediaClass(meta: AssetMetaDto): "gif" | "image" | "audio" | "video" | "pdf" | "file" {
@@ -97,12 +98,7 @@ export function registerMediaTools(server: McpServer, deps: CardToolDeps): void 
           structuredContent: summary as unknown as Record<string, unknown>,
         };
       } catch (error) {
-        const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: JSON.stringify({ error: { code, message } }) }],
-        };
+        return errorResult(error);
       }
     },
   );

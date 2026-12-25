@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import {
   addDiagramNodes,
   applyMermaid,
@@ -15,39 +14,29 @@ import {
   importMermaid,
   layoutDiagram,
   listGardens,
-  openGardenStore,
   setDiagramTheme,
   updateDiagramEdges,
   updateDiagramNodes,
 } from "@atrium/core";
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
-import { cardErrorResponse, decodePart, findGardenForBoard, readJsonObject } from "./httpCards";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
+import {
+  decodePart,
+  errorResponse,
+  findGardenForBoard,
+  json,
+  jsonError,
+  readJsonObject,
+  storeForGarden,
+} from "./httpShared";
 
 function findGardenForDiagram(
   ctx: DaemonContext,
   diagramRef: string,
 ): { store: GardenStore; garden: GardenRecord } | null {
   for (const garden of listGardens()) {
-    if (!existsSync(garden.db_path)) continue;
-    const key = `${garden.id}:${garden.db_path}`;
-    let store = ctx.stores.get(key);
-    if (!store) {
-      store = openGardenStore(garden.db_path);
-      ctx.stores.set(key, store);
-    }
-    if (diagramExists(store.database, diagramRef)) return { store, garden };
+    const store = storeForGarden(ctx, garden);
+    if (store && diagramExists(store.database, diagramRef)) return { store, garden };
   }
   return null;
 }
@@ -300,7 +289,7 @@ export async function handleDiagramRoute(
 
     return null;
   } catch (error) {
-    const response = cardErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

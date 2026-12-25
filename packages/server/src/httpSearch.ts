@@ -1,45 +1,12 @@
-import { existsSync } from "node:fs";
 import {
-  type GardenRecord,
-  type GardenStore,
   getGarden,
-  openGardenStore,
   SEARCH_MAX_LIMIT,
   type SearchInput,
   SearchError,
   searchGarden,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
+import { decodePart, errorResponse, json, jsonError, storeForGarden } from "./httpShared";
 
 /** Accept repeated params and comma-separated lists for kinds/tags. */
 function collectList(url: URL, name: string): string[] | undefined {
@@ -97,9 +64,8 @@ export async function handleSearchRoute(
     const result = searchGarden(store, garden.id, parseSearchQuery(url));
     return json(result);
   } catch (error) {
-    if (error instanceof SearchError) {
-      return jsonError(error.code === "invalid" ? 400 : 404, error.code, error.message);
-    }
+    const response = errorResponse(error);
+    if (response) return response;
     throw error;
   }
 }

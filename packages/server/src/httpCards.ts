@@ -1,117 +1,28 @@
-import { existsSync } from "node:fs";
 import {
-  boardExists,
   type CardDto,
   CardError,
   createCards,
   deleteCard,
-  type GardenRecord,
-  type GardenStore,
-  getCard,
   getCardGraph,
   listCards,
-  listGardens,
-  openGardenStore,
   updateBoardCamera,
   updateCards,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
+import {
+  decodePart,
+  errorResponse,
+  findGardenForBoard,
+  findGardenForCard,
+  findStoreForBoard,
+  findStoreForCard,
+  json,
+  jsonError,
+  readJsonObject,
+  registeredStores,
+} from "./httpShared";
 import { prepareCardCreateInputs } from "./mediaInput";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-export function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function storeForGarden(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
-export function registeredStores(ctx: DaemonContext): GardenStore[] {
-  const stores: GardenStore[] = [];
-  for (const garden of listGardens()) {
-    const store = storeForGarden(ctx, garden);
-    if (store) stores.push(store);
-  }
-  return stores;
-}
-
-export function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenStore | null {
-  for (const store of registeredStores(ctx)) {
-    if (boardExists(store.database, boardId)) return store;
-  }
-  return null;
-}
-
-export function findGardenForBoard(
-  ctx: DaemonContext,
-  boardId: string,
-): { store: GardenStore; garden: GardenRecord } | null {
-  for (const garden of listGardens()) {
-    const store = storeForGarden(ctx, garden);
-    if (store && boardExists(store.database, boardId)) return { store, garden };
-  }
-  return null;
-}
-
-function findStoreForCard(ctx: DaemonContext, cardId: string): GardenStore | null {
-  for (const store of registeredStores(ctx)) {
-    if (getCard(store.database, cardId)) return store;
-  }
-  return null;
-}
-
-export function findGardenForCard(
-  ctx: DaemonContext,
-  cardId: string,
-): { store: GardenStore; garden: GardenRecord } | null {
-  for (const garden of listGardens()) {
-    const store = storeForGarden(ctx, garden);
-    if (store && getCard(store.database, cardId)) return { store, garden };
-  }
-  return null;
-}
-
-export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
-  let parsed: unknown;
-  try {
-    parsed = await request.json();
-  } catch {
-    throw new CardError("invalid", "Request body must be valid JSON.");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new CardError("invalid", "Request body must be a JSON object.");
-  }
-  return parsed as Record<string, unknown>;
-}
-
-export function cardErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof CardError)) return null;
-  const status = error.code === "invalid" ? 400 : error.code === "not_found" ? 404 : 409;
-  return jsonError(status, error.code, error.message);
-}
 
 /** Card and camera routes. Returns null when the request is not for these routes. */
 export async function handleCardRoute(
@@ -244,7 +155,7 @@ export async function handleCardRoute(
 
     return null;
   } catch (error) {
-    const response = cardErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

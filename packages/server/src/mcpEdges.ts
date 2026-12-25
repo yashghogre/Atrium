@@ -2,36 +2,12 @@ import type { EdgeDto, GardenRecord } from "@atrium/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DaemonRuntime } from "./runtime";
-import { ToolError, type ToolErrorCode } from "./toolError";
+import { runTool } from "./mcpTool";
 
 export interface EdgeToolDeps {
   resolveGarden: (gardenId?: string) => GardenRecord;
   connectDaemon: () => Promise<DaemonRuntime>;
   request: <T>(runtime: DaemonRuntime, method: string, path: string, body?: unknown) => Promise<T>;
-}
-
-interface ToolResult {
-  [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-}
-
-async function runTool(action: () => Promise<unknown>): Promise<ToolResult> {
-  try {
-    const result = await action();
-    return {
-      content: [{ type: "text", text: JSON.stringify(result) }],
-      structuredContent: result as Record<string, unknown>,
-    };
-  } catch (error) {
-    const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      isError: true,
-      content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
-    };
-  }
 }
 
 /** Register Card edge read/write tools. Validation lives in the daemon's edge routes. */

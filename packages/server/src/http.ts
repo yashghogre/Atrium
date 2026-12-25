@@ -5,15 +5,12 @@ import {
   BoardError,
   type ChangeEventData,
   createBoard,
-  type GardenRecord,
   type GardenStore,
   getBoard,
   getGarden,
   listBoards,
   listBuiltinTemplates,
   listGardens,
-  openGardenStore,
-  ReadOnlyError,
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
@@ -31,6 +28,14 @@ import { handleGifRoute } from "./httpGifs";
 import { handleIconRoute } from "./httpIcons";
 import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
+import {
+  decodePart,
+  errorResponse,
+  json,
+  jsonError,
+  readJsonObject,
+  storeForGarden,
+} from "./httpShared";
 import { handleTemplateRoute } from "./httpTemplates";
 import { handleUnderstandRoute } from "./httpUnderstand";
 import { handleValidateRoute } from "./httpValidate";
@@ -99,28 +104,6 @@ function bearerToken(request: Request): string | null {
   return header.slice("Bearer ".length);
 }
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function getStore(ctx: DaemonContext, garden: GardenRecord): GardenStore | null {
-  if (!existsSync(garden.db_path)) return null;
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
-  if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
-  }
-  return store;
-}
-
 function serveStatic(ctx: DaemonContext, request: Request, pathname: string): Response {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405 });
@@ -157,31 +140,6 @@ function serveStatic(ctx: DaemonContext, request: Request, pathname: string): Re
   return new Response(Bun.file(file), { headers });
 }
 
-function boardError(error: BoardError): Response {
-  const status =
-    error.code === "invalid"
-      ? 400
-      : error.code === "forbidden"
-        ? 403
-        : error.code === "not_found"
-          ? 404
-          : 409;
-  return jsonError(status, error.code, error.message);
-}
-
-async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
-  let parsed: unknown;
-  try {
-    parsed = await request.json();
-  } catch {
-    throw new BoardError("invalid", "Request body must be valid JSON.");
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new BoardError("invalid", "Request body must be a JSON object.");
-  }
-  return parsed as Record<string, unknown>;
-}
-
 async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promise<Response> {
   const method = request.method;
   const pathname = url.pathname;
@@ -199,10 +157,10 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   }
   const boardsMatch = /^\/api\/gardens\/([^/]+)\/boards$/.exec(pathname);
   if (boardsMatch) {
-    const gardenId = decodeURIComponent(boardsMatch[1] as string);
+    const gardenId = decodePart(boardsMatch[1] as string);
     const garden = getGarden(gardenId);
     if (!garden) return jsonError(404, "not_found", `Garden ${gardenId} is not registered.`);
-    const store = getStore(ctx, garden);
+    const store = storeForGarden(ctx, garden);
     if (!store) {
       return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
     }
@@ -233,7 +191,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
           201,
         );
       } catch (error) {
-        if (error instanceof BoardError) return boardError(error);
+        const response = errorResponse(error);
+        if (response) return response;
         throw error;
       }
     }
@@ -241,10 +200,10 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   }
   const boardMatch = /^\/api\/boards\/([^/]+)$/.exec(pathname);
   if (boardMatch) {
-    const boardId = decodeURIComponent(boardMatch[1] as string);
+    const boardId = decodePart(boardMatch[1] as string);
     if (method === "GET") {
       for (const garden of listGardens()) {
-        const store = getStore(ctx, garden);
+        const store = storeForGarden(ctx, garden);
         if (!store) continue;
         const events: ChangeEventData[] = [];
         const detail = getBoard(store, garden.id, boardId, { events });
@@ -267,13 +226,14 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       try {
         body = await readJsonObject(request);
       } catch (error) {
-        if (error instanceof BoardError) return boardError(error);
+        const response = errorResponse(error);
+        if (response) return response;
         throw error;
       }
       const actor = actorFromRequest(request);
       const origin = originFromRequest(request);
       for (const garden of listGardens()) {
-        const store = getStore(ctx, garden);
+        const store = storeForGarden(ctx, garden);
         if (!store) continue;
         const events: ChangeEventData[] = [];
         try {
@@ -288,7 +248,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
         } catch (error) {
           for (const data of events) broadcastChange(ctx, garden.id, origin, data);
           if (error instanceof BoardError && error.code === "not_found") continue;
-          if (error instanceof BoardError) return boardError(error);
+          const response = errorResponse(error);
+          if (response) return response;
           throw error;
         }
       }
@@ -360,9 +321,8 @@ export function createHandler(ctx: DaemonContext) {
         try {
           return await handleApi(ctx, request, url);
         } catch (error) {
-          if (error instanceof ReadOnlyError) {
-            return jsonError(403, "forbidden", error.message);
-          }
+          const response = errorResponse(error);
+          if (response) return response;
           console.error("[atrium daemon] request failed:", error);
           return jsonError(500, "internal", "Internal daemon error.");
         }

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import {
   type GardenStore,
   getCustomIcon,
@@ -6,42 +5,24 @@ import {
   IconError,
   listCustomIcons,
   listGardens,
-  openGardenStore,
   searchIcons,
   storeCustomIcon,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
-
-function decodePart(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
+import {
+  decodePart,
+  errorResponse,
+  json,
+  jsonError,
+  storeForGarden as sharedStoreForGarden,
+} from "./httpShared";
 
 function storeForGarden(ctx: DaemonContext, gardenId: string): GardenStore {
   const garden = getGarden(gardenId);
   if (!garden) throw new IconError("not_found", `Garden ${gardenId} is not registered.`);
-  if (!existsSync(garden.db_path)) {
-    throw new IconError("not_found", `Garden database is missing at ${garden.db_path}.`);
-  }
-  const key = `${garden.id}:${garden.db_path}`;
-  let store = ctx.stores.get(key);
+  const store = sharedStoreForGarden(ctx, garden);
   if (!store) {
-    store = openGardenStore(garden.db_path);
-    ctx.stores.set(key, store);
+    throw new IconError("not_found", `Garden database is missing at ${garden.db_path}.`);
   }
   return store;
 }
@@ -50,14 +31,8 @@ function storeForGarden(ctx: DaemonContext, gardenId: string): GardenStore {
 function optionalStore(ctx: DaemonContext, explicitGardenId: string | null): GardenStore | null {
   if (explicitGardenId) return storeForGarden(ctx, explicitGardenId);
   for (const garden of listGardens()) {
-    if (!existsSync(garden.db_path)) continue;
-    const key = `${garden.id}:${garden.db_path}`;
-    let store = ctx.stores.get(key);
-    if (!store) {
-      store = openGardenStore(garden.db_path);
-      ctx.stores.set(key, store);
-    }
-    return store;
+    const store = sharedStoreForGarden(ctx, garden);
+    if (store) return store;
   }
   return null;
 }
@@ -182,9 +157,8 @@ export async function handleIconRoute(
 
     return jsonError(405, "method_not_allowed", "Use GET or POST.");
   } catch (error) {
-    if (error instanceof IconError) {
-      return jsonError(error.code === "invalid" ? 400 : 404, error.code, error.message);
-    }
+    const response = errorResponse(error);
+    if (response) return response;
     throw error;
   }
 }

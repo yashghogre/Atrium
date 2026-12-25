@@ -2,23 +2,14 @@ import { CardError, createEdges, deleteEdges, type GardenStore, getEdge } from "
 import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
 import {
-  cardErrorResponse,
   decodePart,
+  errorResponse,
   findGardenForBoard,
+  json,
+  jsonError,
   readJsonObject,
   registeredStores,
-} from "./httpCards";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
+} from "./httpShared";
 
 function findStoreForEdge(ctx: DaemonContext, edgeId: string): GardenStore | null {
   for (const store of registeredStores(ctx)) {
@@ -115,7 +106,7 @@ export async function handleEdgeRoute(
 
     return null;
   } catch (error) {
-    const response = cardErrorResponse(error);
+    const response = errorResponse(error);
     if (response) return response;
     throw error;
   }

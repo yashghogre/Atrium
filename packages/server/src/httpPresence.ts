@@ -1,16 +1,6 @@
 import { broadcastPresence } from "./events";
 import type { DaemonContext } from "./http";
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function jsonError(status: number, code: string, message: string): Response {
-  return json({ error: { code, message } }, status);
-}
+import { json, jsonError } from "./httpShared";
 
 async function readObject(request: Request): Promise<Record<string, unknown> | null> {
   try {
