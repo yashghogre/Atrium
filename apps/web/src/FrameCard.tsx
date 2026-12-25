@@ -17,6 +17,7 @@ export function FrameCard({ card }: { card: Card }) {
     <section
       className="frameCard"
       aria-label={`${title} frame`}
+      data-card-id={card.id}
       style={{ left: card.x, top: card.y, width: card.w, height: card.h, zIndex: card.z }}
     >
       <header className="frameCardHead">

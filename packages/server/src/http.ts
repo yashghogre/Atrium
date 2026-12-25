@@ -17,6 +17,7 @@ import {
 import type { Server, ServerWebSocket } from "bun";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
+import { handleSearchRoute } from "./httpSearch";
 
 export interface WsData {
   client: string;
@@ -234,6 +235,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
     }
     return jsonError(405, "method_not_allowed", "Use GET or PATCH.");
   }
+  const searchResponse = await handleSearchRoute(ctx, request, url);
+  if (searchResponse) return searchResponse;
   const cardResponse = await handleCardRoute(ctx, request, url);
   if (cardResponse) return cardResponse;
   const assetResponse = await handleAssetRoute(ctx, request, url);
