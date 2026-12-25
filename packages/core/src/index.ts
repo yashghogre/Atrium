@@ -15,3 +15,4 @@ export * from "./settings";
 export * from "./store";
 export * from "./templates";
 export * from "./types";
+export * from "./userTemplates";

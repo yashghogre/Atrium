@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Board } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { Inspector } from "./Inspector";
+import { SaveTemplateButton } from "./SaveTemplateButton";
 import { SearchPalette } from "./SearchPalette";
 import { SettingsPanel } from "./SettingsPanel";
 import { useAtrium } from "./store";
@@ -52,27 +53,32 @@ function NewBoardMenu({ space, label }: { space: "brain" | "work"; label: string
       {open ? (
         <div className="tplMenu" role="menu" aria-label={`New board templates for ${label}`}>
           <div className="tplHead">New board · pick a template</div>
-          {choices.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              role="menuitem"
-              className="tplItem"
-              onClick={() => {
-                setOpen(false);
-                void createBoard({ template: template.id, space });
-              }}
-            >
-              <i
-                className={`dot ${template.id === "temporary" ? "temporary" : template.id}`}
-                aria-hidden="true"
-              />
-              <span className="tplText">
-                <b>{template.id === "temporary" ? "Temporary board" : template.name}</b>
-                <span>{template.description}</span>
-              </span>
-            </button>
-          ))}
+          {choices.map((template) => {
+            const dotClass =
+              template.source === "user"
+                ? (template.type ?? "plan")
+                : template.id === "temporary"
+                  ? "temporary"
+                  : template.id;
+            return (
+              <button
+                key={template.id}
+                type="button"
+                role="menuitem"
+                className="tplItem"
+                onClick={() => {
+                  setOpen(false);
+                  void createBoard({ template: template.id, space });
+                }}
+              >
+                <i className={`dot ${dotClass}`} aria-hidden="true" />
+                <span className="tplText">
+                  <b>{template.id === "temporary" ? "Temporary board" : template.name}</b>
+                  <span>{template.description}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -253,6 +259,7 @@ function BoardActions({ board }: { board: Board }) {
       <button type="button" onClick={() => void updateBoard(board.id, { archive: true })}>
         Archive
       </button>
+      <SaveTemplateButton boardId={board.id} />
     </fieldset>
   );
 }

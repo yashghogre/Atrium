@@ -6,6 +6,12 @@ import { listEdges } from "./edges";
 import { type GardenStore, withImmediateTransaction } from "./store";
 import { type BuiltinTemplate, getBuiltinTemplate } from "./templates";
 import type { BoardDetail, BoardSummary, BoardType, Space } from "./types";
+import {
+  findUserTemplate,
+  type StoredUserTemplate,
+  UserTemplateError,
+  writeUserTemplateSnapshot,
+} from "./userTemplates";
 
 /** A Temporary Board moves to Archive 7 days after its last activity (open or edit). */
 export const TEMP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -235,18 +241,31 @@ export function createBoard(
   expireTemporaryBoards(store, nowMs());
 
   let template: BuiltinTemplate | null = null;
+  let userTemplate: StoredUserTemplate | null = null;
   if (input.template !== undefined) {
     if (typeof input.template !== "string" || input.template.trim() === "") {
-      throw new BoardError("invalid", "template must be a built-in template id.");
-    }
-    template = getBuiltinTemplate(input.template.trim());
-    if (!template) {
       throw new BoardError(
         "invalid",
-        `Unknown template "${input.template}". Built-in templates: map, brain, plan, research, decision, tracker, temporary.`,
+        "template must be a built-in template id or a saved template name or id.",
       );
     }
-    if (!template.creatable) {
+    const reference = input.template.trim();
+    template = getBuiltinTemplate(reference);
+    if (!template) {
+      try {
+        userTemplate = findUserTemplate(store.database, reference);
+      } catch (error) {
+        if (error instanceof UserTemplateError) throw new BoardError(error.code, error.message);
+        throw error;
+      }
+      if (!userTemplate) {
+        throw new BoardError(
+          "invalid",
+          `Unknown template "${input.template}". Built-in templates: map, brain, plan, research, decision, tracker, temporary. Saved templates are matched by id or name.`,
+        );
+      }
+    }
+    if (template && !template.creatable) {
       throw new BoardError(
         "invalid",
         `The ${template.name} template is reserved for the fixed ${template.name} board.`,
@@ -300,14 +319,25 @@ export function createBoard(
     requestedSpace = input.space as Space;
   }
 
-  if (!template && !requestedType) {
+  if (!template && !userTemplate && !requestedType) {
     throw new BoardError("invalid", "A new board needs a type or a template.");
   }
 
+  const savedBoard = userTemplate?.snapshot.board;
+  const templateSpace =
+    template?.space ??
+    (savedBoard && (savedBoard.space === "brain" || savedBoard.space === "work")
+      ? savedBoard.space
+      : null);
   const space: Space =
     requestedSpace ??
-    (template?.space === "brain" || template?.space === "work" ? template.space : "work");
-  const type: BoardType = requestedType ?? template?.type ?? (space === "brain" ? "brain" : "plan");
+    (templateSpace === "brain" || templateSpace === "work" ? templateSpace : "work");
+  const savedType =
+    savedBoard && CREATABLE_TYPES.includes(savedBoard.type as BoardType)
+      ? (savedBoard.type as BoardType)
+      : undefined;
+  const type: BoardType =
+    requestedType ?? template?.type ?? savedType ?? (space === "brain" ? "brain" : "plan");
   if (!CREATABLE_TYPES.includes(type)) {
     throw new BoardError("invalid", `Boards of type ${type} cannot be created.`);
   }
@@ -323,7 +353,9 @@ export function createBoard(
       throw new BoardError("invalid", "title must be 160 characters or fewer.");
     }
   } else {
-    title = template?.title ?? DEFAULT_TITLES[type as keyof typeof DEFAULT_TITLES];
+    // Saved templates name the new Board after the template so copies stay distinguishable.
+    title =
+      template?.title ?? userTemplate?.name ?? DEFAULT_TITLES[type as keyof typeof DEFAULT_TITLES];
   }
 
   let temporary = template?.temporary ?? false;
@@ -365,7 +397,16 @@ export function createBoard(
     const ordered = [...existing];
     ordered.splice(insertAt, 0, boardId);
     writeOrders(store.database, ordered);
-    if (template) insertStarterCards(store.database, boardId, template, stamp);
+    if (template) {
+      insertStarterCards(store.database, boardId, template, stamp);
+    } else if (userTemplate) {
+      try {
+        writeUserTemplateSnapshot(store.database, boardId, userTemplate.snapshot, stamp);
+      } catch (error) {
+        if (error instanceof UserTemplateError) throw new BoardError(error.code, error.message);
+        throw error;
+      }
+    }
   });
 
   const detail = getBoard(store, gardenId, boardId, { touch: false });

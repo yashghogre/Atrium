@@ -20,6 +20,7 @@ import { handleCardRoute } from "./httpCards";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
 import { handleSearchRoute } from "./httpSearch";
+import { handleTemplateRoute } from "./httpTemplates";
 
 export interface WsData {
   client: string;
@@ -186,7 +187,15 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       try {
         const body = await readJsonObject(request);
         const detail = createBoard(store, garden.id, body);
-        return json({ board: detail.board, cards: detail.cards }, 201);
+        return json(
+          {
+            board: detail.board,
+            cards: detail.cards,
+            edges: detail.edges,
+            camera: detail.camera,
+          },
+          201,
+        );
       } catch (error) {
         if (error instanceof BoardError) return boardError(error);
         throw error;
@@ -248,6 +257,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (edgeResponse) return edgeResponse;
   const gifResponse = await handleGifRoute(ctx, request, url);
   if (gifResponse) return gifResponse;
+  const templateResponse = await handleTemplateRoute(ctx, request, url);
+  if (templateResponse) return templateResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

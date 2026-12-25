@@ -193,6 +193,20 @@ export const MIGRATIONS: Migration[] = [
       FROM nodes;
     `,
   },
+  {
+    version: 3,
+    name: "user_templates",
+    sql: `
+      CREATE TABLE user_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE,
+        snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */
