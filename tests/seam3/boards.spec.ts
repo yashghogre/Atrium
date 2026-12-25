@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { TestWorkspace } from "../helpers/workspace";
+import { mutateGardenSqlite, TestWorkspace } from "../helpers/workspace";
 
 let ws: TestWorkspace;
 
@@ -95,8 +95,6 @@ test("shows a clear error when a board move is rejected with a stale revision", 
 }) => {
   const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");
-  // Keep this page offline from WebSocket events so it keeps the stale Board revision.
-  await page.routeWebSocket(/\/ws(\?|$)/, () => {});
   await page.goto(open.url.toString());
 
   const work = page.getByRole("navigation", { name: "Spaces" }).getByRole("region", {
@@ -115,11 +113,12 @@ test("shows a clear error when a board move is rejected with a stale revision", 
   );
   const plan = listed.body.boards.find((board) => board.title === "Untitled plan");
   if (!plan) throw new Error("Expected created plan board");
-  const archived = await ws.api(open, `/api/boards/${plan.id}`, {
-    method: "PATCH",
-    body: { archive: true, expected_rev: plan.rev },
-  });
-  expect(archived.status).toBe(200);
+  // A concurrent writer archived the Board while this page kept its older revision.
+  mutateGardenSqlite(
+    garden.dbPath,
+    "UPDATE boards SET space = 'archive', status = 'archived', rev = rev + 1, updated_at = ? WHERE id = ?",
+    [new Date().toISOString(), plan.id],
+  );
 
   const actions = page.getByRole("group", { name: "Board actions" });
   await actions.getByRole("button", { name: "Move to Brain" }).click();

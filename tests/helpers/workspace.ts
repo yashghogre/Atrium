@@ -229,3 +229,25 @@ export function isAlive(pid: number): boolean {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
+
+/**
+ * Real SQLite precondition for stale-revision journeys: simulate a concurrent writer whose
+ * live WebSocket event a page missed, without mocking browser networking.
+ */
+export function mutateGardenSqlite(
+  dbPath: string,
+  sql: string,
+  params: Array<string | number | null> = [],
+): void {
+  const script = `import { Database } from "bun:sqlite";
+const db = new Database(${JSON.stringify(dbPath)});
+db.exec("PRAGMA busy_timeout = 5000");
+db.prepare(${JSON.stringify(sql)}).run(...${JSON.stringify(params)});
+db.close();`;
+  const result = spawnSync(BUN_BIN, ["-e", script], { encoding: "utf8" });
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `SQLite mutation failed: ${result.error?.message ?? result.stderr ?? result.stdout}`,
+    );
+  }
+}

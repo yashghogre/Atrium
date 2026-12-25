@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { TestWorkspace } from "../helpers/workspace";
+import { mutateGardenSqlite, TestWorkspace } from "../helpers/workspace";
 
 interface CardDto {
   id: string;
@@ -226,7 +226,7 @@ test("conflict banner keeps unsaved text and offers Show agent's version and Kee
 });
 
 test("a stale text save surfaces the conflict banner instead of overwriting", async ({ page }) => {
-  ws.initGarden("alpha");
+  const garden = ws.initGarden("alpha");
   const open = await ws.open("alpha");
   const mapId = await mapBoardId(open);
   const seeded = await ws.api<{ cards: CardDto[] }>(open, `/api/boards/${mapId}/cards`, {
@@ -246,8 +246,6 @@ test("a stale text save surfaces the conflict banner instead of overwriting", as
   });
   const card = seeded.body.cards[0];
   if (!card) throw new Error("Expected seeded card");
-  // No WebSocket delivery, so the editor still holds the older revision when saving.
-  await page.routeWebSocket(/\/ws(\?|$)/, () => {});
   await page.goto(open.url.toString());
   await expect(
     page.getByRole("article", { name: /Sticky note card: Original server text/ }),
@@ -257,12 +255,13 @@ test("a stale text save surfaces the conflict banner instead of overwriting", as
   await expect(editor).toBeVisible();
   await editor.fill("My draft before conflict");
 
-  const agentWrite = await ws.api(open, `/api/cards/${card.id}`, {
-    method: "PATCH",
-    headers: AGENT_HEADERS,
-    body: { patch: { body: { text: "Agent newer" } }, expected_rev: 1 },
-  });
-  expect(agentWrite.status).toBe(200);
+  // A concurrent writer changed the Card while this page kept its older revision.
+  mutateGardenSqlite(
+    garden.dbPath,
+    `UPDATE nodes SET body_json = json_set(body_json, '$.text', ?), rev = rev + 1,
+       updated_by = ?, updated_at = ? WHERE id = ?`,
+    ["Agent newer", "Agent", new Date().toISOString(), card.id],
+  );
   const banner = page.getByRole("alert", { name: "Card changed in another session" });
   await expect(banner).toBeHidden();
 
