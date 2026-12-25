@@ -92,6 +92,8 @@ test("atrium mcp exposes board, card and media tools with read/write annotations
     "create_nodes",
     "update_nodes",
     "get_media",
+    "search_gifs",
+    "cache_gif",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -136,6 +138,19 @@ test("atrium mcp exposes board, card and media tools with read/write annotations
   expect(
     Object.keys((byName.get("get_media")?.inputSchema.properties ?? {}) as Record<string, unknown>),
   ).toEqual(["garden_id", "asset_id"]);
+  expect(byName.get("search_gifs")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("search_gifs")?.inputSchema.required ?? []).toContain("query");
+  expect(
+    Object.keys(
+      (byName.get("search_gifs")?.inputSchema.properties ?? {}) as Record<string, unknown>,
+    ),
+  ).toEqual(["garden_id", "query", "limit"]);
+  expect(byName.get("cache_gif")?.annotations?.readOnlyHint).toBe(false);
+  expect(byName.get("cache_gif")?.annotations?.destructiveHint).toBe(false);
+  expect(byName.get("cache_gif")?.inputSchema.required ?? []).toContain("source");
+  expect(
+    Object.keys((byName.get("cache_gif")?.inputSchema.properties ?? {}) as Record<string, unknown>),
+  ).toEqual(["garden_id", "source"]);
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {

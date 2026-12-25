@@ -193,3 +193,47 @@ export async function apiBlob(token: string, path: string): Promise<Blob> {
   if (!response.ok) await throwApiError(response);
   return response.blob();
 }
+
+export interface SettingsState {
+  gifPackEnabled: boolean;
+  gifProvider: {
+    provider: "giphy";
+    configured: boolean;
+  };
+}
+
+export interface GifPackItem {
+  id: string;
+  name: string;
+  tags: string[];
+  filename: string;
+  mime: "image/gif";
+  width: number;
+  height: number;
+}
+
+export interface GifPackResponse {
+  enabled: boolean;
+  items: GifPackItem[];
+}
+
+export interface GifSearchResult {
+  id: string;
+  title: string;
+  previewUrl: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+  assetId: string | null;
+}
+
+export interface GifSearchResponse {
+  provider: "giphy";
+  query: string;
+  results: GifSearchResult[];
+}
+
+export interface GifCacheResponse {
+  asset: AssetMeta;
+  deduped: boolean;
+}

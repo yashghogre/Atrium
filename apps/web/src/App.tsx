@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Board } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { Inspector } from "./Inspector";
+import { SettingsPanel } from "./SettingsPanel";
 import { useAtrium } from "./store";
 
 const SPACES = [
@@ -281,6 +282,7 @@ function Stage({
   const error = useAtrium((state) => state.error);
   const gardens = useAtrium((state) => state.gardens);
   const activeBoard = useAtrium((state) => state.activeBoard);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   if (!ready || (loading && !activeBoard && gardens.length > 0)) {
     return (
@@ -344,11 +346,23 @@ function Stage({
               <h1 className="crumbTitle">{activeBoard.title}</h1>
             </div>
           </div>
-          <span className="chip">{activeBoard.type}</span>
+          <div className="topbarRight">
+            <span className="chip">{activeBoard.type}</span>
+            <button
+              type="button"
+              className="iconBtn"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              ⚙
+            </button>
+          </div>
         </header>
         <BoardActions board={activeBoard} />
         <BoardCanvas />
         <Inspector />
+        {settingsOpen ? <SettingsPanel onClose={() => setSettingsOpen(false)} /> : null}
       </div>
     </main>
   );

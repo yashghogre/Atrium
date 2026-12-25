@@ -1665,3 +1665,319 @@ button {
   font-weight: 650;
   pointer-events: none;
 }
+
+/* ---------- settings and GIF picker ---------- */
+.topbarRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settingsScrim,
+.gifScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6, 6, 10, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.gifScrim {
+  z-index: 65;
+}
+
+.settingsPanel,
+.gifPicker {
+  width: min(440px, 100%);
+  max-height: min(640px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgba(23, 23, 31, 0.98);
+  border: 1px solid var(--menu-border);
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+.gifPicker {
+  width: min(540px, 100%);
+  max-height: min(720px, calc(100vh - 48px));
+}
+
+.settingsHead,
+.gifHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 11px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settingsTitle,
+.gifTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.settingsSub,
+.gifSub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.settingsBody,
+.gifBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settingsSection,
+.gifSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settingsSection h3,
+.gifSection h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.settingsHint,
+.gifHint,
+.gifPrompt {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.gifPrompt {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-soft);
+  background: #12121a;
+  color: var(--text-soft);
+}
+
+.settingsCheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.settingsCheck input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.settingsProviderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.settingsStatus {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 3px 9px;
+  border: 1px solid #4a3a24;
+  background: #241d12;
+  color: #f0c56b;
+}
+
+.settingsStatus[data-configured="true"] {
+  border-color: var(--accent-border);
+  background: #152219;
+  color: #a9e6b9;
+}
+
+.settingsForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settingsField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settingsPanel .settingsField input,
+.gifPicker .gifSearchForm .gifSearchInput {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #101016;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.settingsPanel .settingsField input:focus,
+.gifPicker .gifSearchForm .gifSearchInput:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.settingsActions {
+  display: flex;
+  gap: 8px;
+}
+
+.settingsPrimary,
+.settingsSecondary {
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.settingsPrimary {
+  border: 1px solid var(--accent-border);
+  background: var(--accent-surface);
+  color: var(--accent-text);
+}
+
+.settingsSecondary {
+  border: 1px solid var(--border-soft);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+}
+
+.settingsPrimary:disabled,
+.settingsSecondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gifSearchForm .settingsPrimary {
+  flex: none;
+}
+
+.settingsPrimary:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.settingsSecondary:hover:not(:disabled) {
+  border-color: var(--menu-border);
+  color: #fff;
+}
+
+.settingsError,
+.gifError {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #5a2b33;
+  background: #2a1a1d;
+  color: #f6d5da;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.settingsNotice {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-border);
+  background: #152219;
+  color: #a9e6b9;
+  font-size: 11.5px;
+}
+
+.gifSearchForm {
+  display: flex;
+  gap: 8px;
+}
+
+.gifGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.gifTile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: #12121a;
+  text-align: left;
+}
+
+.gifTile:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gifTile:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: #161a17;
+}
+
+.gifThumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  border-radius: 7px;
+  background: #0d0d13;
+  overflow: hidden;
+}
+
+.gifThumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.gifName {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

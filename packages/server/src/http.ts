@@ -17,6 +17,7 @@ import {
 import type { Server, ServerWebSocket } from "bun";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
+import { handleGifRoute } from "./httpGifs";
 
 export interface WsData {
   client: string;
@@ -238,6 +239,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (cardResponse) return cardResponse;
   const assetResponse = await handleAssetRoute(ctx, request, url);
   if (assetResponse) return assetResponse;
+  const gifResponse = await handleGifRoute(ctx, request, url);
+  if (gifResponse) return gifResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
 

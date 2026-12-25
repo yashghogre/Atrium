@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Camera, CardKind } from "./api";
 import { CARD_KINDS, kindMeta, mediaKindForFile } from "./cardKinds";
 import { FrameCard } from "./FrameCard";
+import { GifPicker } from "./GifPicker";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
 import { TextCard } from "./TextCard";
@@ -31,6 +32,7 @@ export function BoardCanvas() {
   const camera = useAtrium((state) => state.camera);
   const cardError = useAtrium((state) => state.cardError);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
@@ -124,7 +126,7 @@ export function BoardCanvas() {
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest("[role='menu'], [role='toolbar'], .zoompill")) return;
+      if (target?.closest("[role='menu'], [role='toolbar'], [role='dialog'], .zoompill")) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       const sx = event.clientX - rect.left;
@@ -198,7 +200,7 @@ export function BoardCanvas() {
     const target = event.target as Element;
     if (
       target.closest(
-        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill, .statusSummary",
+        "[data-card], button, textarea, input, [role='menu'], [role='dialog'], [role='toolbar'], .zoompill, .statusSummary",
       )
     ) {
       return;
@@ -408,6 +410,21 @@ export function BoardCanvas() {
             type="button"
             role="menuitem"
             className="insertItem"
+            aria-label="GIF"
+            onClick={() => {
+              setMenuOpen(false);
+              setGifPickerOpen(true);
+            }}
+          >
+            <span className="insertName">GIF</span>
+            <span className="insertHint" aria-hidden="true">
+              Search online or use the local pack
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="insertItem"
             aria-label="Upload media"
             onClick={() => {
               setMenuOpen(false);
@@ -420,6 +437,13 @@ export function BoardCanvas() {
             </span>
           </button>
         </div>
+      ) : null}
+
+      {gifPickerOpen ? (
+        <GifPicker
+          onClose={() => setGifPickerOpen(false)}
+          getPlacement={(width, height) => placeCard(width, height)}
+        />
       ) : null}
 
       <fieldset className="zoompill" aria-label="Board zoom">
