@@ -1,6 +1,19 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { DEFAULT_EDGE_GIF_PLACEMENT, DEFAULT_NODE_GIF_PLACEMENT } from "./diagrams";
-import type { DiagramEdge, DiagramGraph, DiagramNode } from "./diagrams";
+import {
+  diagramFontFamily,
+  diagramPaletteFor,
+  LEGEND_SWATCH_TOKENS,
+  type DiagramPalette,
+  type DiagramTheme,
+  styleColorValue,
+} from "./diagramStyle";
+import {
+  DEFAULT_EDGE_GIF_PLACEMENT,
+  DEFAULT_NODE_GIF_PLACEMENT,
+  type DiagramEdge,
+  type DiagramGraph,
+  type DiagramNode,
+} from "./diagrams";
 import { decodeGifFirstFrame } from "./gifDecoder";
 
 export const RENDER_BACKGROUND = "#0e0e12";
@@ -8,6 +21,22 @@ export const DIAGRAM_PADDING = 40;
 export const DIAGRAM_MIN_WIDTH = 320;
 export const DIAGRAM_MIN_HEIGHT = 200;
 export const MAX_PNG_DIMENSION = 4096;
+
+/** Icon metadata needed to draw icon nodes in static renders. */
+export interface IconGlyphData {
+  name?: string;
+  label?: string;
+  body: string;
+  viewBox: string;
+  source?: string;
+}
+
+/** Optional theme and icon data for static diagram rendering. */
+export interface DiagramRenderOptions {
+  prefix?: string;
+  theme?: DiagramTheme;
+  icons?: Record<string, IconGlyphData>;
+}
 
 /** Metadata for one GIF Decoration, included in get_diagram and render_png results. */
 export interface DecorationMetadata {
@@ -222,16 +251,6 @@ export function edgeStickerPoint(
   return { x: mid.x, y: mid.y + 16 };
 }
 
-function nodeShapeSvg(node: DiagramNode, attrs: string): string {
-  const cx = node.x + node.w / 2;
-  const cy = node.y + node.h / 2;
-  if (node.shape === "diamond") {
-    return `<path d="M ${round(cx)} ${round(node.y)} L ${round(node.x + node.w)} ${round(cy)} L ${round(cx)} ${round(node.y + node.h)} L ${round(node.x)} ${round(cy)} Z" ${attrs}/>`;
-  }
-  const radius = node.shape === "pill" ? Math.min(node.h / 2, node.w / 2) : 8;
-  return `<rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" rx="${round(radius)}" ${attrs}/>`;
-}
-
 export function collectDiagramDecorations(graph: DiagramGraph): DecorationMetadata[] {
   const decorations: DecorationMetadata[] = [];
   for (const node of graph.nodes) {
@@ -265,7 +284,7 @@ export function diagramRenderSize(graph: DiagramGraph): { width: number; height:
   return { width: Math.ceil(width), height: Math.ceil(height) };
 }
 
-interface GifImages {
+export interface GifImages {
   dataUris: Map<string, string>;
 }
 
@@ -281,52 +300,352 @@ export function prepareGifFirstFrames(assets: ReadonlyMap<string, Uint8Array>): 
   return { dataUris };
 }
 
-function nodeMarkup(node: DiagramNode, prefix: string, images: GifImages): string {
-  const label = escapeXml(node.label || node.id);
-  const cx = (node.x + node.w / 2).toFixed(2);
-  const baseline = node.y + node.h / 2 + 5;
-  const textFill = "#eef2f8";
-  const shapeId = `${prefix}-shape-${node.id}`;
-  const gifUri = node.gifAssetId ? images.dataUris.get(node.gifAssetId) : undefined;
-  if (!gifUri || !node.gifAssetId) {
+function wrapDiagramText(text: string, maxChars: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  const limit = Math.max(6, maxChars);
+  for (const paragraph of text.split(/\r?\n/)) {
+    if (lines.length >= maxLines) break;
+    if (paragraph.trim().length === 0) {
+      lines.push("");
+      continue;
+    }
+    let current = "";
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const pieces: string[] = [];
+      for (let index = 0; index < word.length; index += limit) {
+        pieces.push(word.slice(index, index + limit));
+      }
+      for (const piece of pieces) {
+        if (current.length === 0) current = piece;
+        else if (current.length + 1 + piece.length <= limit) current = `${current} ${piece}`;
+        else {
+          lines.push(current);
+          current = piece;
+          if (lines.length >= maxLines) break;
+        }
+      }
+      if (lines.length >= maxLines) break;
+    }
+    if (current.length > 0 && lines.length < maxLines) lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
+interface ViewBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function parseViewBox(raw: string | undefined): ViewBox {
+  const parts = (raw ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  if (
+    parts.length === 4 &&
+    parts.every((part) => Number.isFinite(part)) &&
+    (parts[2] ?? 0) > 0 &&
+    (parts[3] ?? 0) > 0
+  ) {
+    return {
+      x: parts[0] as number,
+      y: parts[1] as number,
+      w: parts[2] as number,
+      h: parts[3] as number,
+    };
+  }
+  return { x: 0, y: 0, w: 24, h: 24 };
+}
+
+function roundedRectRadius(node: DiagramNode): number {
+  if (node.kind === "group") return 14;
+  if (node.kind === "icon") return 12;
+  if (node.kind === "legend") return 8;
+  if (node.kind === "note") return 6;
+  if (node.kind === "shape") {
+    if (node.shape === "pill") return Math.min(node.h / 2, node.w / 2);
+    if (node.shape === "cylinder" || node.shape === "document") {
+      return Math.min(14, node.h * 0.22);
+    }
+  }
+  return 8;
+}
+
+/**
+ * SVG geometry for a node's outline. `attrs` is appended to each element (use an empty
+ * string inside `<clipPath>`). Cylinders use two elements (body and top ellipse).
+ */
+function shapeElements(node: DiagramNode, attrs: string): string[] {
+  const cx = node.x + node.w / 2;
+  const cy = node.y + node.h / 2;
+  const shape = node.kind === "shape" ? (node.shape ?? "box") : "box";
+  if (shape === "diamond") {
     return [
-      `<g data-node-id="${escapeXml(node.id)}">`,
-      nodeShapeSvg(node, 'fill="#1b2330" stroke="#5b6b82" stroke-width="1.5"'),
-      `<text x="${cx}" y="${round(baseline)}" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="${textFill}">${label}</text>`,
-      `</g>`,
+      `<path d="M ${round(cx)} ${round(node.y)} L ${round(node.x + node.w)} ${round(cy)} L ${round(cx)} ${round(node.y + node.h)} L ${round(node.x)} ${round(cy)} Z" ${attrs}/>`,
+    ];
+  }
+  if (shape === "cylinder") {
+    const ry = Math.min(14, node.h * 0.22);
+    const body = `M ${round(node.x)} ${round(node.y + ry)} L ${round(node.x)} ${round(node.y + node.h - ry)} A ${round(node.w / 2)} ${round(ry)} 0 0 0 ${round(node.x + node.w)} ${round(node.y + node.h - ry)} L ${round(node.x + node.w)} ${round(node.y + ry)} Z`;
+    return [
+      `<path d="${body}" ${attrs}/>`,
+      `<ellipse cx="${round(cx)}" cy="${round(node.y + ry)}" rx="${round(node.w / 2)}" ry="${round(ry)}" ${attrs}/>`,
+    ];
+  }
+  if (shape === "document") {
+    const wave = Math.min(14, node.h * 0.22);
+    const bottom = node.y + node.h;
+    const d = `M ${round(node.x)} ${round(node.y)} L ${round(node.x + node.w)} ${round(node.y)} L ${round(node.x + node.w)} ${round(bottom - wave)} C ${round(node.x + node.w * 0.76)} ${round(bottom - wave * 1.9)}, ${round(node.x + node.w * 0.58)} ${round(bottom + wave * 0.25)}, ${round(node.x + node.w * 0.4)} ${round(bottom - wave * 0.5)} C ${round(node.x + node.w * 0.24)} ${round(bottom - wave * 1.1)}, ${round(node.x + node.w * 0.12)} ${round(bottom - wave * 0.2)}, ${round(node.x)} ${round(bottom - wave * 0.7)} Z`;
+    return [`<path d="${d}" ${attrs}/>`];
+  }
+  if (shape === "cloud") {
+    const x = node.x;
+    const y = node.y;
+    const w = node.w;
+    const h = node.h;
+    const d = `M ${round(x + w * 0.22)} ${round(y + h * 0.84)} C ${round(x + w * 0.06)} ${round(y + h * 0.84)}, ${round(x + w * 0.01)} ${round(y + h * 0.62)}, ${round(x + w * 0.13)} ${round(y + h * 0.48)} C ${round(x + w * 0.11)} ${round(y + h * 0.27)}, ${round(x + w * 0.32)} ${round(y + h * 0.14)}, ${round(x + w * 0.46)} ${round(y + h * 0.27)} C ${round(x + w * 0.57)} ${round(y + h * 0.06)}, ${round(x + w * 0.86)} ${round(y + h * 0.12)}, ${round(x + w * 0.86)} ${round(y + h * 0.4)} C ${round(x + w * 1.01)} ${round(y + h * 0.5)}, ${round(x + w * 0.98)} ${round(y + h * 0.84)}, ${round(x + w * 0.78)} ${round(y + h * 0.84)} Z`;
+    return [`<path d="${d}" ${attrs}/>`];
+  }
+  const radius = roundedRectRadius(node);
+  return [
+    `<rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" rx="${round(radius)}" ${attrs}/>`,
+  ];
+}
+
+interface NodePaint {
+  fill: string;
+  stroke: string;
+  text: string;
+}
+
+function nodePaint(node: DiagramNode, palette: DiagramPalette): NodePaint {
+  const fillOverride = styleColorValue(node.style?.fill);
+  const strokeOverride = styleColorValue(node.style?.stroke);
+  const textOverride = styleColorValue(node.style?.text) ?? styleColorValue(node.style?.color);
+  if (node.kind === "group") {
+    return {
+      fill: fillOverride ?? palette.groupFill,
+      stroke: strokeOverride ?? palette.groupStroke,
+      text: textOverride ?? palette.groupText,
+    };
+  }
+  if (node.kind === "legend") {
+    return {
+      fill: fillOverride ?? palette.legendFill,
+      stroke: strokeOverride ?? palette.legendStroke,
+      text: textOverride ?? palette.legendText,
+    };
+  }
+  if (node.kind === "note") {
+    return {
+      fill: fillOverride ?? palette.noteFill,
+      stroke: strokeOverride ?? palette.noteStroke,
+      text: textOverride ?? palette.noteText,
+    };
+  }
+  if (node.kind === "icon") {
+    return {
+      fill: fillOverride ?? palette.iconTile,
+      stroke: strokeOverride ?? palette.nodeStroke,
+      text: textOverride ?? (fillOverride ? "#0b1220" : palette.text),
+    };
+  }
+  return {
+    fill: fillOverride ?? palette.nodeFill,
+    stroke: strokeOverride ?? palette.nodeStroke,
+    text: textOverride ?? (fillOverride ? "#0b1220" : palette.text),
+  };
+}
+
+interface MarkupContext {
+  prefix: string;
+  images: GifImages;
+  palette: DiagramPalette;
+  font: string;
+  rough: boolean;
+  icons: Record<string, IconGlyphData>;
+}
+
+function haloAttrs(decorated: boolean): string {
+  return decorated
+    ? ' stroke="#0e0e12" stroke-width="3" paint-order="stroke" stroke-linejoin="round"'
+    : "";
+}
+
+function surfaceMarkup(
+  node: DiagramNode,
+  ctx: MarkupContext,
+  paint: NodePaint,
+  extraShapeAttrs: string,
+): string {
+  const roughFilter = ctx.rough ? ` filter="url(#${ctx.prefix}-rough)"` : "";
+  const gifUri = node.gifAssetId ? ctx.images.dataUris.get(node.gifAssetId) : undefined;
+  const clipId = `${ctx.prefix}-clip-${node.id}`;
+  const shapeDefs = shapeElements(node, "");
+  const baseAttrs = `fill="${escapeXml(paint.fill)}" stroke="${escapeXml(paint.stroke)}" stroke-width="1.5"${extraShapeAttrs}`;
+  const baseShapes = (attrs: string) => shapeElements(node, `${attrs}${roughFilter}`).join("");
+  if (!gifUri) return baseShapes(baseAttrs);
+  const placement = node.gifPlacement ?? DEFAULT_NODE_GIF_PLACEMENT;
+  if (placement === "background") {
+    return [
+      `<defs><clipPath id="${clipId}">${shapeDefs.join("")}</clipPath></defs>`,
+      shapeElements(node, `fill="${escapeXml(paint.fill)}" stroke="none"`).join(""),
+      `<g clip-path="url(#${clipId})"><image href="${gifUri}" x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" preserveAspectRatio="xMidYMid slice"/><rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" fill="#0a0c12" opacity="0.5"/></g>`,
+      shapeElements(
+        node,
+        `fill="none" stroke="${escapeXml(paint.stroke)}" stroke-width="1.5"${extraShapeAttrs}${roughFilter}`,
+      ).join(""),
     ].join("");
   }
-  const placement = node.gifPlacement ?? DEFAULT_NODE_GIF_PLACEMENT;
+  const size = Math.max(8, Math.min(34, Math.max(14, node.h - 12), Math.max(8, node.w - 8)));
+  const tileX = node.x + 8;
+  const tileY = node.y + (node.h - size) / 2;
+  const tileId = `${clipId}-tile`;
+  return [
+    baseShapes(baseAttrs),
+    `<defs><clipPath id="${clipId}">${shapeDefs.join("")}</clipPath><clipPath id="${tileId}"><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6"/></clipPath></defs>`,
+    `<g clip-path="url(#${clipId})"><g clip-path="url(#${tileId})"><image href="${gifUri}" x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" preserveAspectRatio="xMidYMid slice"/></g><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6" fill="none" stroke="#ffffff" stroke-opacity="0.22"/></g>`,
+  ].join("");
+}
+
+function iconTileRect(node: DiagramNode): { x: number; y: number; size: number } {
+  const cx = node.x + node.w / 2;
+  const size = Math.max(16, Math.min(56, node.w - 16, node.h - 24));
+  return { x: cx - size / 2, y: node.y + 10, size };
+}
+
+function iconMarkup(node: DiagramNode, ctx: MarkupContext, paint: NodePaint): string {
+  const roughFilter = ctx.rough ? ` filter="url(#${ctx.prefix}-rough)"` : "";
+  const tile = iconTileRect(node);
+  const cx = node.x + node.w / 2;
+  const label = node.label || node.id;
+  const labelY = Math.min(node.y + node.h - 8, tile.y + tile.size + 16);
+  const gifUri = node.gifAssetId ? ctx.images.dataUris.get(node.gifAssetId) : undefined;
   const parts: string[] = [];
-  parts.push(`<defs><clipPath id="${shapeId}">${nodeShapeSvg(node, "")}</clipPath></defs>`);
-  parts.push(`<g data-node-id="${escapeXml(node.id)}" data-gif-placement="${placement}">`);
-  if (placement === "background") {
-    parts.push(nodeShapeSvg(node, 'fill="#1b2330"'));
+  const tileClipId = `${ctx.prefix}-icon-tile-${node.id}`;
+  parts.push(
+    `<rect x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" rx="12" fill="${escapeXml(paint.fill)}" stroke="${escapeXml(paint.stroke)}" stroke-width="1.5"${roughFilter}/>`,
+  );
+  if (gifUri) {
     parts.push(
-      `<g clip-path="url(#${shapeId})"><image href="${gifUri}" x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" preserveAspectRatio="xMidYMid slice"/><rect x="${round(node.x)}" y="${round(node.y)}" width="${round(node.w)}" height="${round(node.h)}" fill="#0a0c12" opacity="0.5"/></g>`,
+      `<defs><clipPath id="${tileClipId}"><rect x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" rx="12"/></clipPath></defs>`,
+      `<g clip-path="url(#${tileClipId})"><image href="${gifUri}" x="${round(tile.x)}" y="${round(tile.y)}" width="${round(tile.size)}" height="${round(tile.size)}" preserveAspectRatio="xMidYMid slice"/></g>`,
     );
-    parts.push(nodeShapeSvg(node, 'fill="none" stroke="#5b6b82" stroke-width="1.5"'));
+  }
+  const data = node.icon ? ctx.icons[node.icon] : undefined;
+  if (data) {
+    const vb = parseViewBox(data.viewBox);
+    const inner = tile.size - 16;
+    const scale = Math.min(inner / vb.w, inner / vb.h);
+    const tx = tile.x + 8 + (inner - vb.w * scale) / 2 - vb.x * scale;
+    const ty = tile.y + 8 + (inner - vb.h * scale) / 2 - vb.y * scale;
+    parts.push(
+      `<g transform="translate(${round(tx)} ${round(ty)}) scale(${round(scale)})">${data.body}</g>`,
+    );
   } else {
-    const size = Math.max(14, Math.min(node.h - 12, 34));
-    const tileX = node.x + 8;
-    const tileY = node.y + (node.h - size) / 2;
-    const tileId = `${prefix}-tile-${node.id}`;
-    parts.push(nodeShapeSvg(node, 'fill="#1b2330" stroke="#5b6b82" stroke-width="1.5"'));
     parts.push(
-      `<defs><clipPath id="${tileId}"><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6"/></clipPath><clipPath id="${tileId}-node">${nodeShapeSvg(node, "")}</clipPath></defs>`,
-    );
-    parts.push(
-      `<g clip-path="url(#${tileId}-node)"><g clip-path="url(#${tileId})"><image href="${gifUri}" x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" preserveAspectRatio="xMidYMid slice"/></g><rect x="${round(tileX)}" y="${round(tileY)}" width="${round(size)}" height="${round(size)}" rx="6" fill="none" stroke="#ffffff" stroke-opacity="0.22"/></g>`,
+      `<text x="${round(cx)}" y="${round(tile.y + tile.size / 2 + 7)}" text-anchor="middle" font-family="${ctx.font}" font-size="20" font-weight="700" fill="${escapeXml(paint.text)}">?</text>`,
     );
   }
   parts.push(
-    `<text x="${cx}" y="${round(baseline)}" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="${textFill}" stroke="#0e0e12" stroke-width="3" paint-order="stroke" stroke-linejoin="round">${label}</text>`,
+    `<text x="${round(cx)}" y="${round(labelY)}" text-anchor="middle" font-family="${ctx.font}" font-size="11.5" font-weight="650" fill="${escapeXml(paint.text)}"${haloAttrs(Boolean(gifUri))}>${escapeXml(label)}</text>`,
   );
-  parts.push(`</g>`);
   return parts.join("");
 }
 
-function stickerMarkup(id: string, point: Point, gifUri: string, attributes: string): string {
+function legendContent(node: DiagramNode, ctx: MarkupContext, paint: NodePaint): string {
+  const title = node.label || node.id;
+  const items = node.items && node.items.length > 0 ? node.items : (node.text ?? "").split("\n");
+  const maxRows = Math.max(1, Math.floor((node.h - 46) / 18));
+  const decorated = Boolean(node.gifAssetId);
+  const parts: string[] = [
+    `<text x="${round(node.x + 12)}" y="${round(node.y + 21)}" font-family="${ctx.font}" font-size="12" font-weight="700" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${escapeXml(title)}</text>`,
+  ];
+  items.slice(0, maxRows).forEach((item, index) => {
+    const rowY = node.y + 42 + index * 18;
+    const token = LEGEND_SWATCH_TOKENS[index % LEGEND_SWATCH_TOKENS.length] ?? "slate";
+    const swatchColor = styleColorValue(token) ?? "#94a3b8";
+    parts.push(
+      `<rect x="${round(node.x + 12)}" y="${round(rowY - 8)}" width="9" height="9" rx="2" fill="${swatchColor}"/>`,
+      `<text x="${round(node.x + 27)}" y="${round(rowY)}" font-family="${ctx.font}" font-size="11" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${escapeXml(item)}</text>`,
+    );
+  });
+  return parts.join("");
+}
+
+function noteContent(node: DiagramNode, ctx: MarkupContext, paint: NodePaint): string {
+  const title = node.label;
+  const body = node.text ?? "";
+  const lineHeight = 15;
+  const titleOffset = title ? 22 : 0;
+  const maxLines = Math.max(1, Math.floor((node.h - 24 - titleOffset) / lineHeight));
+  const maxChars = Math.max(10, Math.floor((node.w - 24) / 6.1));
+  const lines = wrapDiagramText(body, maxChars, maxLines);
+  const decorated = Boolean(node.gifAssetId);
+  const parts: string[] = [
+    `<path d="M ${round(node.x + node.w - 14)} ${round(node.y)} L ${round(node.x + node.w)} ${round(node.y + 14)} L ${round(node.x + node.w)} ${round(node.y)} Z" fill="${escapeXml(ctx.palette.noteStroke)}" opacity="0.7"/>`,
+  ];
+  if (title) {
+    parts.push(
+      `<text x="${round(node.x + 12)}" y="${round(node.y + 20)}" font-family="${ctx.font}" font-size="11.5" font-weight="700" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${escapeXml(title)}</text>`,
+    );
+  }
+  lines.forEach((line, index) => {
+    parts.push(
+      `<text x="${round(node.x + 12)}" y="${round(node.y + 20 + titleOffset + index * lineHeight)}" font-family="${ctx.font}" font-size="10.5" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${escapeXml(line)}</text>`,
+    );
+  });
+  return parts.join("");
+}
+
+function nodeMarkup(node: DiagramNode, ctx: MarkupContext): string {
+  const label = escapeXml(node.label || node.id);
+  const paint = nodePaint(node, ctx.palette);
+  const decorated = Boolean(node.gifAssetId);
+  const extras: string[] = [
+    `data-node-id="${escapeXml(node.id)}"`,
+    `data-node-kind="${node.kind}"`,
+  ];
+  if (node.kind === "shape") extras.push(`data-node-shape="${node.shape ?? "box"}"`);
+  if (node.kind === "icon" && node.icon) extras.push(`data-node-icon="${escapeXml(node.icon)}"`);
+  if (decorated) {
+    extras.push(`data-gif-placement="${node.gifPlacement ?? DEFAULT_NODE_GIF_PLACEMENT}"`);
+  }
+  const open = `<g ${extras.join(" ")}>`;
+  if (node.kind === "icon") {
+    return `${open}${iconMarkup(node, ctx, paint)}</g>`;
+  }
+  const extraShapeAttrs = node.kind === "group" ? ' stroke-dasharray="7 5"' : "";
+  const parts: string[] = [open, surfaceMarkup(node, ctx, paint, extraShapeAttrs)];
+  if (node.kind === "group") {
+    parts.push(
+      `<text x="${round(node.x + 12)}" y="${round(node.y + 21)}" font-family="${ctx.font}" font-size="12" font-weight="700" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${label}</text>`,
+    );
+  } else if (node.kind === "legend") {
+    parts.push(legendContent(node, ctx, paint));
+  } else if (node.kind === "note") {
+    parts.push(noteContent(node, ctx, paint));
+  } else {
+    const cx = round(node.x + node.w / 2);
+    const offset = node.shape === "cylinder" ? 10 : node.shape === "document" ? 7 : 5;
+    const baseline = round(node.y + node.h / 2 + offset);
+    parts.push(
+      `<text x="${cx}" y="${baseline}" text-anchor="middle" font-family="${ctx.font}" font-size="14" font-weight="600" fill="${escapeXml(paint.text)}"${haloAttrs(decorated)}>${label}</text>`,
+    );
+  }
+  parts.push("</g>");
+  return parts.join("");
+}
+
+function stickerMarkup(
+  id: string,
+  point: Point,
+  gifUri: string,
+  attributes: string,
+  backdrop: string,
+): string {
   const size = 28;
   const x = point.x - size / 2;
   const y = point.y - size / 2;
@@ -334,10 +653,33 @@ function stickerMarkup(id: string, point: Point, gifUri: string, attributes: str
   return [
     `<g ${attributes}>`,
     `<defs><clipPath id="${clipId}"><rect x="${round(x)}" y="${round(y)}" width="${size}" height="${size}" rx="7"/></clipPath></defs>`,
-    `<rect x="${round(x - 2)}" y="${round(y - 2)}" width="${size + 4}" height="${size + 4}" rx="9" fill="#0e0e12" stroke="#0e0e12" stroke-width="1.5"/>`,
+    `<rect x="${round(x - 2)}" y="${round(y - 2)}" width="${size + 4}" height="${size + 4}" rx="9" fill="${backdrop}" stroke="${backdrop}" stroke-width="1.5"/>`,
     `<g clip-path="url(#${clipId})"><image href="${gifUri}" x="${round(x)}" y="${round(y)}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid slice"/></g>`,
     `</g>`,
   ].join("");
+}
+
+function effectiveEdgeColor(edge: DiagramEdge, palette: DiagramPalette): string {
+  return (
+    styleColorValue(edge.override?.color) ?? styleColorValue(edge.override?.stroke) ?? palette.edge
+  );
+}
+
+function edgeWidth(edge: DiagramEdge): number {
+  const raw = edge.override?.width;
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.max(1, raw) : 2;
+}
+
+function groupDepth(node: DiagramNode, byId: ReadonlyMap<string, DiagramNode>): number {
+  let depth = 0;
+  let cursor: DiagramNode | undefined = node;
+  const seen = new Set<string>();
+  while (cursor?.parentId && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    cursor = byId.get(cursor.parentId);
+    if (cursor) depth += 1;
+  }
+  return depth;
 }
 
 /**
@@ -350,46 +692,96 @@ export function diagramSvgBody(
   width: number,
   height: number,
   prefix: string,
+  options: { theme?: DiagramTheme; icons?: Record<string, IconGlyphData> } = {},
 ): string {
+  const palette = diagramPaletteFor(options.theme);
+  const font = escapeXml(diagramFontFamily(options.theme));
+  const rough = options.theme?.typeface === "rough";
+  const ctx: MarkupContext = {
+    prefix,
+    images,
+    palette,
+    font,
+    rough,
+    icons: options.icons ?? {},
+  };
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const parts: string[] = [];
-  parts.push(
-    `<defs><marker id="${prefix}-arrow-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9fb3c8"/></marker><marker id="${prefix}-arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 10 0 L 0 5 L 10 10 z" fill="#9fb3c8"/></marker></defs>`,
-  );
-  parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${RENDER_BACKGROUND}"/>`);
-
   const geometryById = new Map<string, RenderEdgeGeometry>();
+  const edgeColors = new Map<string, number>();
+  const registerColor = (color: string): number => {
+    const existing = edgeColors.get(color);
+    if (existing !== undefined) return existing;
+    const index = edgeColors.size;
+    edgeColors.set(color, index);
+    return index;
+  };
+  registerColor(palette.edge);
+  for (const edge of graph.edges) registerColor(effectiveEdgeColor(edge, palette));
+  const colorIndex = (color: string): number => edgeColors.get(color) ?? 0;
+
+  const parts: string[] = [];
+  const defs: string[] = [];
+  for (const [color, index] of edgeColors) {
+    defs.push(
+      `<marker id="${prefix}-arrow-end-${index}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${escapeXml(color)}"/></marker>`,
+      `<marker id="${prefix}-arrow-start-${index}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 10 0 L 0 5 L 10 10 z" fill="${escapeXml(color)}"/></marker>`,
+    );
+  }
+  if (rough) {
+    defs.push(
+      `<filter id="${prefix}-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.018" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter>`,
+    );
+  }
+  parts.push(`<defs>${defs.join("")}</defs>`);
+  const background = palette.canvas === "transparent" ? RENDER_BACKGROUND : palette.canvas;
+  parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${background}"/>`);
+
+  const groups = graph.nodes
+    .map((node, index) => ({ node, index }))
+    .filter((entry) => entry.node.kind === "group")
+    .sort(
+      (left, right) =>
+        groupDepth(left.node, nodeById) - groupDepth(right.node, nodeById) ||
+        left.index - right.index,
+    )
+    .map((entry) => entry.node);
+  const otherNodes = graph.nodes.filter((node) => node.kind !== "group");
+
+  for (const node of groups) parts.push(nodeMarkup(node, ctx));
+
+  const roughFilter = rough ? ` filter="url(#${prefix}-rough)"` : "";
   for (const edge of graph.edges) {
     const from = nodeById.get(edge.from);
     const to = nodeById.get(edge.to);
     if (!from || !to) continue;
     const geometry = renderEdgeGeometry(edge, from, to);
     geometryById.set(edge.id, geometry);
+    const color = effectiveEdgeColor(edge, palette);
+    const markerIndex = colorIndex(color);
     const markerEnd =
       edge.arrow === "forward" || edge.arrow === "both"
-        ? ` marker-end="url(#${prefix}-arrow-end)"`
+        ? ` marker-end="url(#${prefix}-arrow-end-${markerIndex})"`
         : "";
     const markerStart =
       edge.arrow === "back" || edge.arrow === "both"
-        ? ` marker-start="url(#${prefix}-arrow-start)"`
+        ? ` marker-start="url(#${prefix}-arrow-start-${markerIndex})"`
         : "";
     const dash = edge.style === "dashed" ? ' stroke-dasharray="7 6"' : "";
+    const widthValue = edgeWidth(edge);
     parts.push(
-      `<g data-edge-id="${escapeXml(edge.id)}"><path d="${geometry.path}" fill="none" stroke="#9fb3c8" stroke-width="2"${dash}${markerStart}${markerEnd}/>`,
+      `<g data-edge-id="${escapeXml(edge.id)}" data-edge-routing="${edge.routing}" data-edge-style="${edge.style}" data-edge-arrow="${edge.arrow}"><path d="${geometry.path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${round(widthValue)}"${dash}${markerStart}${markerEnd}${roughFilter}/>`,
     );
     if (edge.label) {
       const label = escapeXml(edge.label);
       const widthPx = edge.label.length * 6.8 + 14;
       parts.push(
-        `<rect x="${round(geometry.label.x - widthPx / 2)}" y="${round(geometry.label.y - 12)}" width="${round(widthPx)}" height="17" rx="4" fill="#101016" opacity="0.92"/><text x="${round(geometry.label.x)}" y="${round(geometry.label.y + 1)}" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#d6d6e2">${label}</text>`,
+        `<rect x="${round(geometry.label.x - widthPx / 2)}" y="${round(geometry.label.y - 12)}" width="${round(widthPx)}" height="17" rx="4" fill="${escapeXml(palette.edgeLabelBg)}" opacity="0.92"/><text x="${round(geometry.label.x)}" y="${round(geometry.label.y + 1)}" text-anchor="middle" font-family="${font}" font-size="11" fill="${escapeXml(palette.edgeLabelText)}">${label}</text>`,
       );
     }
     parts.push(`</g>`);
   }
 
-  for (const node of graph.nodes) {
-    parts.push(nodeMarkup(node, prefix, images));
-  }
+  for (const node of otherNodes) parts.push(nodeMarkup(node, ctx));
 
   for (const edge of graph.edges) {
     if (!edge.gifAssetId) continue;
@@ -404,6 +796,7 @@ export function diagramSvgBody(
         point,
         gifUri,
         `data-edge-sticker="${escapeXml(edge.id)}" data-gif-placement="${placement}"`,
+        RENDER_BACKGROUND,
       ),
     );
   }
@@ -414,12 +807,15 @@ export function diagramSvgBody(
 export function renderDiagramSvg(
   graph: DiagramGraph,
   assets: ReadonlyMap<string, Uint8Array>,
-  options: { prefix?: string } = {},
+  options: DiagramRenderOptions = {},
 ): DiagramSvgResult {
   const { width, height } = diagramRenderSize(graph);
   const prefix = options.prefix ?? "diagram";
   const images = prepareGifFirstFrames(assets);
-  const body = diagramSvgBody(graph, images, width, height, prefix);
+  const body = diagramSvgBody(graph, images, width, height, prefix, {
+    theme: options.theme,
+    icons: options.icons,
+  });
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`;
   return { svg, width, height, decorations: collectDiagramDecorations(graph) };
 }
@@ -446,10 +842,17 @@ export function clampRenderScale(width: number, height: number, requested: numbe
 export async function renderDiagramPng(
   graph: DiagramGraph,
   assets: ReadonlyMap<string, Uint8Array>,
-  options: { scale?: number; prefix?: string } = {},
+  options: {
+    scale?: number;
+    prefix?: string;
+    theme?: DiagramTheme;
+    icons?: Record<string, IconGlyphData>;
+  } = {},
 ): Promise<DiagramPngResult> {
   const { svg, width, height, decorations } = renderDiagramSvg(graph, assets, {
     prefix: options.prefix,
+    theme: options.theme,
+    icons: options.icons,
   });
   const scale = clampRenderScale(width, height, options.scale ?? 2);
   const png = await rasterizeSvgToPng(svg, scale);

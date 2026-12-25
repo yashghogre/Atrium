@@ -2074,6 +2074,103 @@ button {
   background: #14141b;
 }
 
+/* ---------- export menu ---------- */
+.exportWrap {
+  position: relative;
+}
+
+.exportTrigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid #2b2b35;
+  background: rgba(18, 18, 24, 0.82);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+}
+
+.exportTrigger:hover,
+.exportTrigger[aria-expanded="true"] {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+
+.exportMenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 80;
+  width: 248px;
+  max-height: min(72vh, 600px);
+  overflow-y: auto;
+  background: var(--surface-raised);
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+}
+
+.exportHead {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 6px 8px 4px;
+}
+
+.exportItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--text-soft);
+}
+
+.exportItem:hover {
+  background: #20202a;
+  color: var(--text);
+}
+
+.exportMenu .exportItem b {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.exportMenu .exportItem span {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.exportDivider {
+  border: 0;
+  height: 1px;
+  background: var(--border-soft);
+  margin: 4px 2px;
+}
+
+.exportError {
+  margin: 4px 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #2a1418;
+  color: #ffd9de;
+  font-size: 11px;
+}
+
 .searchOverlay {
   position: fixed;
   inset: 0;

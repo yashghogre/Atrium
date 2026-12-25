@@ -394,6 +394,35 @@ export async function apiBlob(token: string, path: string): Promise<Blob> {
   return response.blob();
 }
 
+export interface ApiDownload {
+  blob: Blob;
+  filename: string;
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const plain = /filename="([^"]+)"/i.exec(header) ?? /filename=([^;]+)/i.exec(header);
+  const value = plain?.[1]?.trim();
+  return value && value.length > 0 ? value : fallback;
+}
+
+/** Download a static export through an authenticated read-only GET route. */
+export async function apiDownload(
+  token: string,
+  path: string,
+  fallbackFilename: string,
+): Promise<ApiDownload> {
+  const response = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+  if (!response.ok) await throwApiError(response);
+  return {
+    blob: await response.blob(),
+    filename: filenameFromDisposition(
+      response.headers.get("content-disposition"),
+      fallbackFilename,
+    ),
+  };
+}
+
 export interface SettingsState {
   gifPackEnabled: boolean;
   gifProvider: {

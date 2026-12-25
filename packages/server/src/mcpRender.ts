@@ -215,16 +215,19 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
         const runtime = await deps.connectDaemon();
 
         if (parsedTarget.type === "diagram") {
-          const payload = await fetchJson<{ diagram: DiagramDto }>(
-            runtime,
-            `/api/diagrams/${encodeURIComponent(parsedTarget.id)}`,
-          );
+          const payload = await fetchJson<{
+            diagram: DiagramDto;
+            icon_data?: Record<
+              string,
+              { name: string; label: string; body: string; viewBox: string; source: string }
+            >;
+          }>(runtime, `/api/diagrams/${encodeURIComponent(parsedTarget.id)}`);
           const diagram = payload.diagram;
           const assets = await loadAssets(runtime, decorationAssetIds(diagram.graph));
           const rendered = await renderDiagramPng(
             diagram.graph,
             new Map([...assets].map(([id, asset]) => [id, asset.bytes])),
-            { scale, prefix: "diagram" },
+            { scale, prefix: "diagram", theme: diagram.theme, icons: payload.icon_data },
           );
           const metadata: RenderMetadata = {
             target: { type: "diagram", id: diagram.id },
@@ -245,15 +248,48 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
         if (parsedTarget.type === "card") {
           const payload = await fetchJson<{
             card: CardDto;
-            diagram: { id: string; diagram_type: string; graph: unknown } | null;
+            diagram: {
+              id: string;
+              diagram_type: string;
+              graph: unknown;
+              theme?: RenderDiagramRef["theme"];
+              source_text?: string;
+            } | null;
           }>(
             runtime,
             `/api/gardens/${encodeURIComponent(deps.resolveGarden(garden_id).id)}/cards/${encodeURIComponent(parsedTarget.id)}`,
           );
           const card = payload.card;
-          const diagramRef: RenderDiagramRef | null = payload.diagram
-            ? { id: payload.diagram.id, graph: normalizeDiagramGraph(payload.diagram.graph) }
-            : null;
+          let diagramRef: RenderDiagramRef | null = null;
+          if (payload.diagram) {
+            diagramRef = {
+              id: payload.diagram.id,
+              graph: normalizeDiagramGraph(payload.diagram.graph),
+              theme: payload.diagram.theme,
+              source: payload.diagram.source_text,
+              diagramType: payload.diagram.diagram_type,
+            };
+            try {
+              const detail = await fetchJson<{
+                diagram: DiagramDto;
+                icon_data?: Record<
+                  string,
+                  { name: string; label: string; body: string; viewBox: string; source: string }
+                >;
+              }>(runtime, `/api/diagrams/${encodeURIComponent(payload.diagram.id)}`);
+              diagramRef = {
+                id: detail.diagram.id,
+                graph: detail.diagram.graph,
+                theme: detail.diagram.theme,
+                icons: detail.icon_data,
+                source: detail.diagram.mermaid,
+                readOnly: detail.diagram.read_only,
+                diagramType: detail.diagram.diagram_type,
+              };
+            } catch (error) {
+              if (!(error instanceof ToolError) || error.code !== "not_found") throw error;
+            }
+          }
           const assetIds = new Set<string>();
           if (card.kind === "gif" || card.kind === "image") {
             if (card.body?.asset_id) assetIds.add(card.body.asset_id);
@@ -288,13 +324,21 @@ export function registerRenderTools(server: McpServer, deps: CardToolDeps): void
         for (const card of payload.cards) {
           if (card.kind !== "diagram") continue;
           try {
-            const diagramPayload = await fetchJson<{ diagram: DiagramDto }>(
-              runtime,
-              `/api/diagrams/${encodeURIComponent(card.id)}`,
-            );
+            const diagramPayload = await fetchJson<{
+              diagram: DiagramDto;
+              icon_data?: Record<
+                string,
+                { name: string; label: string; body: string; viewBox: string; source: string }
+              >;
+            }>(runtime, `/api/diagrams/${encodeURIComponent(card.id)}`);
             diagrams.set(card.id, {
               id: diagramPayload.diagram.id,
               graph: diagramPayload.diagram.graph,
+              theme: diagramPayload.diagram.theme,
+              icons: diagramPayload.icon_data,
+              source: diagramPayload.diagram.mermaid,
+              readOnly: diagramPayload.diagram.read_only,
+              diagramType: diagramPayload.diagram.diagram_type,
             });
           } catch (error) {
             if (error instanceof ToolError && error.code === "not_found") continue;

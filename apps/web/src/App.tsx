@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type Board, type ChangeEvent, getClientOrigin, type PresenceEvent } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { startContextPublisher } from "./contextPublisher";
+import { ExportMenu } from "./ExportMenu";
 import { Inspector } from "./Inspector";
 import { PresencePills } from "./PresencePills";
 import { SaveTemplateButton } from "./SaveTemplateButton";
@@ -370,6 +371,7 @@ function Stage({
               <span aria-hidden="true">⌕</span> Search <kbd>⌘K</kbd>
             </button>
             <span className="chip">{activeBoard.type}</span>
+            <ExportMenu />
             <button
               type="button"
               className="iconBtn"

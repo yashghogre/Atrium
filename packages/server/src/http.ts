@@ -26,6 +26,7 @@ import { handleChangeRoute } from "./httpChanges";
 import { handleControlRoute } from "./httpControls";
 import { handleDiagramRoute } from "./httpDiagrams";
 import { handleEdgeRoute } from "./httpEdges";
+import { handleExportRoute } from "./httpExports";
 import { handleGifRoute } from "./httpGifs";
 import { handleIconRoute } from "./httpIcons";
 import { handlePresenceRoute } from "./httpPresence";
@@ -319,6 +320,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (understandResponse) return understandResponse;
   const validateResponse = await handleValidateRoute(ctx, request, url);
   if (validateResponse) return validateResponse;
+  const exportResponse = await handleExportRoute(ctx, request, url);
+  if (exportResponse) return exportResponse;
   const controlResponse = await handleControlRoute(ctx, request, url);
   if (controlResponse) return controlResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
