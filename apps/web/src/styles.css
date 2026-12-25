@@ -3372,6 +3372,35 @@ button {
   cursor: crosshair;
 }
 
+.diagramConnectHandle {
+  opacity: 0;
+  pointer-events: none;
+  cursor: crosshair;
+  transition: opacity 120ms ease;
+}
+
+.diagramNode:hover .diagramConnectHandle,
+.diagramNode.selected .diagramConnectHandle,
+.diagramNode:focus-within .diagramConnectHandle {
+  opacity: 1;
+  pointer-events: all;
+}
+
+.diagramEditor.drawing-connect .diagramConnectHandle,
+.diagramEditor.connecting .diagramConnectHandle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.diagramConnectPreview {
+  pointer-events: none;
+}
+
+.diagramNode.connectTarget .diagramNodeShape {
+  stroke: #f0c56b;
+  stroke-width: 2.5;
+}
+
 .diagramNode:focus-visible .diagramNodeShape {
   stroke: #8ce99a;
   stroke-width: 2.5;

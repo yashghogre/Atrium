@@ -174,7 +174,7 @@ test("adds icons, shapes, nested groups, legend, note, theme and element overrid
   await expect(
     page.getByRole("button", { name: "Node Team badge, icon", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(`[data-node-id="${customNode.id}"] circle`)).toBeVisible();
+  await expect(page.locator(`[data-node-id="${customNode.id}"] circle[r="9"]`)).toBeVisible();
 
   // Legend and note are diagram elements rendered distinctly.
   const legendPost = waitNodesPost();
@@ -387,7 +387,7 @@ test("adds icons, shapes, nested groups, legend, note, theme and element overrid
   await expect(page.locator(`[data-node-id="${noteNode.id}"]`)).toContainText(
     "Check retries in the gateway",
   );
-  await expect(page.locator(`[data-node-id="${customNode.id}"] circle`)).toBeVisible();
+  await expect(page.locator(`[data-node-id="${customNode.id}"] circle[r="9"]`)).toBeVisible();
   await expect(
     page.locator(`[data-node-id="${database.id}"] .diagramNodeShape`).first(),
   ).toHaveAttribute("fill", "#2dd4bf");

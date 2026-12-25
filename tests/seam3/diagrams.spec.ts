@@ -527,3 +527,80 @@ test("multi-selects nodes and Tidies only the selection, with undo restoring all
   const afterUndo = await ws.api<DiagramResponse>(open, `/api/diagrams/${diagramId}`);
   expect(afterUndo.body.diagram.graph.nodes).toEqual(before.body.diagram.graph.nodes);
 });
+
+test("drags a node connection handle directly onto another node to draw an arrow", async ({
+  page,
+}) => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<{ boards: Array<{ id: string; space: string }> }>(
+    open,
+    `/api/gardens/${open.gardenId}/boards`,
+  );
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const created = await ws.api<{
+    card: { id: string };
+    diagram: { id: string };
+  }>(open, `/api/boards/${map.id}/diagrams`, {
+    method: "POST",
+    body: { diagram_type: "flowchart", title: "Drag flow", x: 60, y: 100 },
+  });
+  expect(created.status).toBe(201);
+  const diagramId = created.body.diagram.id;
+  const added = await ws.api(open, `/api/diagrams/${diagramId}/nodes`, {
+    method: "POST",
+    body: {
+      expected_rev: 1,
+      nodes: [
+        { id: "a", shape: "box", label: "A", x: 80, y: 130, w: 140, h: 58 },
+        { id: "b", shape: "diamond", label: "B", x: 560, y: 130, w: 150, h: 84 },
+      ],
+    },
+  });
+  expect(added.status).toBe(201);
+
+  await page.goto(open.url.toString());
+  await expect(page.getByRole("article", { name: /Diagram card: Drag flow/ })).toBeVisible();
+  const nodeA = page.getByRole("button", { name: "Node A, box", exact: true });
+  const nodeB = page.getByRole("button", { name: "Node B, diamond", exact: true });
+  await expect(nodeA).toBeVisible();
+  await expect(nodeB).toBeVisible();
+
+  await nodeA.hover();
+  const handle = page.getByRole("button", { name: "Connect from A (right)", exact: true });
+  await expect(handle).toBeVisible();
+  const handleBox = await handle.boundingBox();
+  const targetBox = await nodeB.boundingBox();
+  if (!handleBox || !targetBox) throw new Error("Expected connection handle and node bounds");
+
+  const edgeResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api/diagrams/${diagramId}/edges` &&
+      response.ok(),
+  );
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, {
+    steps: 10,
+  });
+  await expect(page.getByRole("status")).toHaveText("Release to connect to this node");
+  await page.mouse.up();
+
+  const connected = (await (await edgeResponse).json()) as DiagramResponse;
+  expect(connected.diagram.graph.edges).toHaveLength(1);
+  expect(connected.diagram.graph.edges[0]).toMatchObject({
+    id: "e1",
+    from: "a",
+    to: "b",
+    arrow: "forward",
+    style: "solid",
+    routing: "elbow",
+  });
+  await expect(page.getByRole("button", { name: "Edge A to B", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Edge editor" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Edge A to B", exact: true })).toBeVisible();
+});

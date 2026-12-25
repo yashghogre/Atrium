@@ -157,6 +157,61 @@ function isConnectable(node: DiagramNode): boolean {
   return node.kind === "shape" || node.kind === "icon";
 }
 
+type ConnectPort = "top" | "right" | "bottom" | "left";
+const CONNECT_PORTS: ConnectPort[] = ["top", "right", "bottom", "left"];
+
+interface DirectConnectState {
+  fromId: string;
+  start: { x: number; y: number };
+  pointer: { x: number; y: number };
+  targetId: string | null;
+}
+
+function portPoint(node: DiagramNode, port: ConnectPort): { x: number; y: number } {
+  switch (port) {
+    case "top":
+      return { x: node.x + node.w / 2, y: node.y };
+    case "bottom":
+      return { x: node.x + node.w / 2, y: node.y + node.h };
+    case "left":
+      return { x: node.x, y: node.y + node.h / 2 };
+    default:
+      return { x: node.x + node.w, y: node.y + node.h / 2 };
+  }
+}
+
+function nodeAtPoint(nodes: DiagramNode[], point: { x: number; y: number }, excludeId: string) {
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const node = nodes[index];
+    if (!node || node.id === excludeId || !isConnectable(node)) continue;
+    if (
+      point.x >= node.x &&
+      point.x <= node.x + node.w &&
+      point.y >= node.y &&
+      point.y <= node.y + node.h
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function pointOnNodeBoundary(
+  node: DiagramNode,
+  toward: { x: number; y: number },
+): { x: number; y: number } {
+  const cx = node.x + node.w / 2;
+  const cy = node.y + node.h / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const scale = Math.min(
+    node.w / 2 / Math.max(Math.abs(dx), 1e-6),
+    node.h / 2 / Math.max(Math.abs(dy), 1e-6),
+  );
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
 function collectDescendantIds(graph: DiagramDto["graph"], rootId: string): string[] {
   const childrenByParent = new Map<string, string[]>();
   for (const node of graph.nodes) {
@@ -204,6 +259,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectMode, setConnectMode] = useState(false);
   const [connectSource, setConnectSource] = useState<string | null>(null);
+  const [directConnect, setDirectConnect] = useState<DirectConnectState | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState("");
   const [edgeLabelDraft, setEdgeLabelDraft] = useState("");
@@ -292,6 +348,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     ) {
       setSelectedNodeIds([]);
       setSelectedEdgeId(null);
+      setDirectConnect(null);
     }
   }, [selectedCardId, card.id, selectedNodeIds.length]);
 
@@ -625,6 +682,25 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     return { x: result.x, y: result.y };
   }
 
+  async function connectNodes(from: string, to: string, selectNewEdge: boolean): Promise<void> {
+    const current = diagramRef.current;
+    if (!current) return;
+    const payload = await runMutation<{ edges?: DiagramEdge[] }>(
+      `/api/diagrams/${encodeURIComponent(current.id)}/edges`,
+      "POST",
+      {
+        edges: [{ from, to }],
+        expected_rev: current.rev,
+      },
+    );
+    const created = payload?.edges?.[0];
+    if (selectNewEdge && created) {
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(created.id);
+      setEdgeLabelDraft(created.label ?? "");
+    }
+  }
+
   function handleConnectClick(nodeId: string): void {
     if (!connectSource) {
       setConnectSource(nodeId);
@@ -634,15 +710,64 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       setConnectSource(null);
       return;
     }
-    const current = diagramRef.current;
-    if (!current) return;
     const from = connectSource;
     setConnectSource(null);
     setConnectMode(false);
-    void runMutation(`/api/diagrams/${encodeURIComponent(current.id)}/edges`, "POST", {
-      edges: [{ from, to: nodeId }],
-      expected_rev: current.rev,
-    });
+    void connectNodes(from, nodeId, false);
+  }
+
+  function onConnectHandlePointerDown(
+    event: ReactPointerEvent<SVGGElement>,
+    node: DiagramNode,
+    port: ConnectPort,
+  ): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isConnectable(node) || !diagramRef.current) return;
+    const start = portPoint(node, port);
+    let latestPointer = clientToDiagram(event.clientX, event.clientY) ?? start;
+    let targetId: string | null = null;
+    setConnectMode(false);
+    setConnectSource(null);
+    setSelectedNodeIds([node.id]);
+    setSelectedEdgeId(null);
+    setEditingNodeId(null);
+    setError(null);
+    setDirectConnect({ fromId: node.id, start, pointer: latestPointer, targetId: null });
+
+    function cleanup(): void {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    }
+    function onMove(moveEvent: PointerEvent): void {
+      const point = clientToDiagram(moveEvent.clientX, moveEvent.clientY);
+      if (!point) return;
+      latestPointer = point;
+      const nodesNow = diagramRef.current?.graph.nodes ?? [];
+      targetId = nodeAtPoint(nodesNow, point, node.id)?.id ?? null;
+      setDirectConnect({ fromId: node.id, start, pointer: point, targetId });
+    }
+    function onUp(upEvent: PointerEvent): void {
+      cleanup();
+      if (upEvent.type === "pointercancel") {
+        setDirectConnect(null);
+        return;
+      }
+      const point = clientToDiagram(upEvent.clientX, upEvent.clientY) ?? latestPointer;
+      const nodesNow = diagramRef.current?.graph.nodes ?? [];
+      const target = nodeAtPoint(nodesNow, point, node.id);
+      setDirectConnect(null);
+      if (target) void connectNodes(node.id, target.id, true);
+    }
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   }
 
   function beginNodeEdit(node: DiagramNode): void {
@@ -1117,6 +1242,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   function renderNode(node: DiagramNode) {
     const selected = selectedNodeSet.has(node.id);
     const source = connectSource === node.id;
+    const connectTarget = directConnect?.targetId === node.id;
     const label = node.label || node.id;
     const nodeFill = styleColor(node.style?.fill);
     const nodeStroke = styleColor(node.style?.stroke);
@@ -1145,8 +1271,8 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       strokeBase = nodeStroke ?? palette.nodeStroke;
       textColor = nodeText ?? (nodeFill ? "#0b1220" : palette.text);
     }
-    const stroke = selected ? "#8ce99a" : source ? "#f0c56b" : strokeBase;
-    const strokeWidth = selected || source ? 2.5 : 1.5;
+    const stroke = connectTarget || source ? "#f0c56b" : selected ? "#8ce99a" : strokeBase;
+    const strokeWidth = selected || source || connectTarget ? 2.5 : 1.5;
     const cx = node.x + node.w / 2;
     const cy = node.y + node.h / 2;
     const isShape = node.kind === "shape";
@@ -1169,7 +1295,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         data-node-shape={isShape ? shape : undefined}
         data-node-icon={node.kind === "icon" ? node.icon : undefined}
         data-gif-decoration={node.gifAssetId ? (node.gifPlacement ?? "tile") : undefined}
-        className={`diagramNode diagramNode-${node.kind}${selected ? " selected" : ""}`}
+        className={`diagramNode diagramNode-${node.kind}${selected ? " selected" : ""}${connectTarget ? " connectTarget" : ""}`}
         onPointerDown={(event) => onNodePointerDown(event, node)}
         onDoubleClick={(event) => onNodeDoubleClick(event, node)}
         onKeyDown={(event) => onNodeKeyDown(event, node)}
@@ -1373,6 +1499,36 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             {label}
           </text>
         ) : null}
+        {isConnectable(node) && !editingNodeId ? (
+          <g className="diagramConnectHandles">
+            {CONNECT_PORTS.map((port) => {
+              const point = portPoint(node, port);
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: SVG connection handles use the graphics button role
+                <g
+                  key={port}
+                  role="button"
+                  aria-label={`Connect from ${label} (${port})`}
+                  data-connect-port={port}
+                  data-connect-from={node.id}
+                  className="diagramConnectHandle"
+                  onPointerDown={(event) => onConnectHandlePointerDown(event, node, port)}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
+                  <circle cx={point.x} cy={point.y} r={11} fill="transparent" />
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={5.5}
+                    fill="#8ce99a"
+                    stroke="#0e0e12"
+                    strokeWidth={1.5}
+                  />
+                </g>
+              );
+            })}
+          </g>
+        ) : null}
         {selected && selectedNodeIds.length === 1 && !connectMode ? (
           // biome-ignore lint/a11y/useSemanticElements: the SVG resize handle uses the graphics button role
           <g
@@ -1411,7 +1567,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the editor contains the card drag so only the card chrome drags it
     <div
-      className={`diagramEditor${connectMode ? " connecting" : ""}`}
+      className={`diagramEditor${connectMode ? " connecting" : ""}${directConnect ? " drawing-connect" : ""}`}
       data-theme-preset={theme.preset ?? "default"}
       data-theme-typeface={theme.typeface ?? "clean"}
       data-rough={rough ? "true" : undefined}
@@ -1484,6 +1640,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
           type="button"
           className="diagramTool"
           aria-label="Connect"
+          title="Connect: drag a round handle onto another node, or click source then target"
           aria-pressed={connectMode}
           onClick={() => {
             setConnectMode((open) => !open);
@@ -1575,9 +1732,13 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         />
       ) : null}
 
-      {connectMode ? (
+      {connectMode || directConnect ? (
         <div className="diagramHint" role="status">
-          {connectHint}
+          {directConnect
+            ? directConnect.targetId
+              ? "Release to connect to this node"
+              : "Drag to another shape or icon to connect"
+            : connectHint}
         </div>
       ) : null}
       {error ? (
@@ -1761,6 +1922,37 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             })}
 
             {otherNodes.map((node) => renderNode(node))}
+
+            {directConnect ? (
+              <g className="diagramConnectPreview" data-connect-preview="true" pointerEvents="none">
+                {(() => {
+                  const target = directConnect.targetId
+                    ? nodeById.get(directConnect.targetId)
+                    : null;
+                  const end = target
+                    ? pointOnNodeBoundary(target, directConnect.start)
+                    : directConnect.pointer;
+                  return (
+                    <>
+                      <path
+                        d={`M ${directConnect.start.x} ${directConnect.start.y} L ${end.x} ${end.y}`}
+                        fill="none"
+                        stroke={target ? "#8ce99a" : "#f0c56b"}
+                        strokeWidth={2.2}
+                        strokeDasharray={target ? undefined : "5 4"}
+                        markerEnd={`url(#${markerPrefix}-end)`}
+                      />
+                      <circle
+                        cx={directConnect.start.x}
+                        cy={directConnect.start.y}
+                        r={4}
+                        fill="#8ce99a"
+                      />
+                    </>
+                  );
+                })()}
+              </g>
+            ) : null}
           </svg>
           <GifDecorationCanvas
             layer="edge"
