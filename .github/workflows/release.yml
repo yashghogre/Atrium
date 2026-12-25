@@ -29,6 +29,8 @@ permissions:
 
 env:
   BUN_VERSION: 1.4.2
+  NODE_VERSION: "24"
+  NPM_VERSION: "11.5.1"
   RELEASE_BRANCH: main
 
 jobs:
@@ -44,12 +46,13 @@ jobs:
       sha: ${{ steps.meta.outputs.sha }}
     steps:
       - name: Checkout tag
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Validate tag, shared version, and main ancestry
@@ -124,13 +127,14 @@ jobs:
             ext: zip
     steps:
       - name: Checkout tagged commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
@@ -144,68 +148,77 @@ jobs:
       - name: Smoke test staged artifact on native OS
         run: bun run scripts/smoke-release.ts --platform "${{ matrix.platform }}" --version "${{ needs.gate.outputs.tag }}" --stage "dist/release/atrium-${{ needs.gate.outputs.tag }}-${{ matrix.platform }}"
       - name: Upload archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.platform }}
           path: dist/release/atrium-${{ needs.gate.outputs.tag }}-${{ matrix.platform }}.${{ matrix.ext }}
           if-no-files-found: error
           retention-days: 7
 
+  # Draft creation and installer verification only need repository contents write;
+  # this job holds no OIDC id-token, attestation or npm publish permissions.
   release:
-    name: Draft, verify, and publish release
+    name: Draft, verify, and stage release
     needs: [gate, build]
     runs-on: ubuntu-latest
     environment:
       name: release
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.gate.outputs.tag }}
     permissions:
-      contents: write # create and edit the GitHub Release
+      contents: write # create/edit the draft GitHub Release and download its assets
       actions: read # download build artifacts from this run
-      id-token: write # Sigstore attestations and npm trusted publishing (OIDC)
-      attestations: write # store build provenance attestations
-      artifact-metadata: write # artifact attestation storage records
+    outputs:
+      reuse: ${{ steps.existing.outputs.reuse }}
     steps:
       - name: Checkout tagged commit with tags
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Set up Node LTS for npm trusted publishing
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-          package-manager-cache: false
-      - name: Ensure npm CLI supports trusted publishing
+      - name: Prepare release directory or reuse published release assets
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
         run: |
           set -euo pipefail
-          node --version
-          npm --version
-          NPM_OK='const { execFileSync } = require("node:child_process"); const [major, minor, patch] = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim().split(".").map(Number); const ok = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1))); process.exit(ok ? 0 : 1);'
-          if ! node -e "$NPM_OK"; then
-            echo "npm is older than 11.5.1; installing the latest npm for OIDC trusted publishing"
-            npm install -g npm@latest
-            npm --version
+          rm -rf dist/release
+          mkdir -p dist/release
+          if EXISTING="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [ "$EXISTING" = "true" ]; then
+              echo "Replacing existing draft release for $TAG."
+              gh release delete "$TAG" --yes
+              echo "reuse=0" >> "$GITHUB_OUTPUT"
+            else
+              echo "Release $TAG is already published; reusing its published assets for retry checks."
+              gh release download "$TAG" --dir dist/release
+              echo "reuse=1" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "reuse=0" >> "$GITHUB_OUTPUT"
           fi
       - name: Download platform archives
-        uses: actions/download-artifact@v8
+        if: steps.existing.outputs.reuse != '1'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: dist/release
           merge-multiple: true
       - name: Assemble release assets (checksums, provenance manifest, notes)
+        if: steps.existing.outputs.reuse != '1'
         env:
           TAG: ${{ needs.gate.outputs.tag }}
           REPO: ${{ github.repository }}
@@ -214,6 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           cp install.sh dist/release/install.sh
+          chmod +x dist/release/install.sh
           ls -l dist/release
           bun run scripts/release-metadata.ts \
             --dir dist/release \
@@ -223,30 +237,14 @@ jobs:
             --run-id "$RUN_ID" \
             --run-url "${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
           bun run scripts/release-notes.ts --tag "$TAG" --repo "$REPO" --out dist/release/RELEASE_NOTES.md
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            dist/release/atrium-*.tar.gz
-            dist/release/atrium-*.zip
-            dist/release/install.sh
-            dist/release/SHA256SUMS
       - name: Create draft GitHub Release
+        if: steps.existing.outputs.reuse != '1'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           set -euo pipefail
-          if EXISTING="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
-            if [ "$EXISTING" = "true" ]; then
-              echo "Replacing existing draft release for $TAG."
-              gh release delete "$TAG" --yes
-            else
-              echo "::error::Release $TAG is already published; refusing to recreate it."
-              exit 1
-            fi
-          fi
           gh release create "$TAG" \
             --draft \
             --verify-tag \
@@ -257,14 +255,14 @@ jobs:
             dist/release/SHA256SUMS \
             dist/release/provenance.json \
             dist/release/install.sh
-      - name: Test curl installer against draft release assets
+      - name: Test curl installer against release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           set -euo pipefail
-          ASSETS_DIR="$RUNNER_TEMP/draft-assets"
+          ASSETS_DIR="$RUNNER_TEMP/release-assets"
           rm -rf "$ASSETS_DIR"
           mkdir -p "$ASSETS_DIR"
           gh release download "$TAG" --dir "$ASSETS_DIR"
@@ -288,21 +286,141 @@ jobs:
             (cd "$dir" && npm pack --dry-run --json >/dev/null)
             echo "Valid npm package directory: $dir"
           done
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.gate.outputs.tag }}
-        run: gh release edit "$TAG" --draft=false --latest
+      - name: Package staged artifacts for publish jobs
+        run: |
+          set -euo pipefail
+          # Tar preserves executable bits on staged binaries and install.sh; upload-artifact does not.
+          tar -czf dist/release-staged.tar.gz -C dist/release .
+          tar -czf dist/npm-packages.tar.gz -C dist/npm .
+      - name: Upload staged release and npm archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-packages
+          path: |
+            dist/release-staged.tar.gz
+            dist/npm-packages.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Build provenance attestations need OIDC and attestation write only; no
+  # repository contents write and no application dependency install.
+  attest:
+    name: Attest release artifacts
+    needs: [gate, release]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # download staged release artifacts
+      id-token: write # Sigstore OIDC signing
+      attestations: write # store build provenance attestations
+      artifact-metadata: write # artifact attestation storage records
+    steps:
+      - name: Download staged release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged-packages
+          path: dist
+      - name: Extract release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          tar -xzf dist/release-staged.tar.gz -C dist/release
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/release/atrium-*.tar.gz
+            dist/release/atrium-*.zip
+            dist/release/install.sh
+            dist/release/SHA256SUMS
+
+  # npm trusted publishing only: the sole write permission is id-token: write.
+  # No checkout, no application dependencies and an exact pinned npm CLI.
+  publish-npm:
+    name: Publish npm packages
+    needs: [gate, release]
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.gate.outputs.tag }}
+    permissions:
+      actions: read # download the staged npm package tarball
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - name: Download staged npm packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged-packages
+          path: dist
+      - name: Extract staged npm packages
+        run: |
+          set -euo pipefail
+          mkdir -p dist/npm
+          tar -xzf dist/npm-packages.tar.gz -C dist/npm
+          ls -la dist/npm
+      - name: Set up Node LTS for npm trusted publishing
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - name: Use exact pinned npm CLI for trusted publishing
+        run: |
+          set -euo pipefail
+          node --version
+          npm install -g "npm@${NPM_VERSION}" --no-audit --no-fund --ignore-scripts
+          npm --version
       - name: Publish npm packages (platform packages first, launcher last)
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
         run: |
           set -euo pipefail
           # npm trusted publishing authenticates via GitHub OIDC (id-token: write)
           # and generates provenance automatically; there is no NPM_TOKEN secret.
-          # Platform packages must all exist before the launcher that depends on them.
+          # Re-runs skip already published exact versions; platform packages must all
+          # exist before the launcher that depends on them.
+          publish_if_missing() {
+            local dir="$1"
+            local name version
+            name="$(node -p "require('./${dir}/package.json').name")"
+            version="$(node -p "require('./${dir}/package.json').version")"
+            if [ "$version" != "${TAG#v}" ]; then
+              echo "::error::Staged package ${name} version ${version} does not match tag ${TAG}."
+              exit 1
+            fi
+            if npm view "${name}@${version}" version --json >/dev/null 2>&1; then
+              echo "${name}@${version} is already published; skipping."
+              return 0
+            fi
+            echo "Publishing ${name}@${version}"
+            npm publish "$dir" --access public --provenance
+          }
           for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64 windows-x64; do
-            echo "Publishing @atrium/cli-${platform}"
-            npm publish "dist/npm/atrium-cli-${platform}" --access public --provenance
+            publish_if_missing "dist/npm/atrium-cli-${platform}"
           done
-          echo "Publishing @atrium/cli"
-          npm publish "dist/npm/atrium-cli" --access public --provenance
+          publish_if_missing "dist/npm/atrium-cli"
+
+  # Public GitHub Release publication runs only after npm packages succeed.
+  publish-release:
+    name: Publish GitHub Release
+    needs: [gate, release, attest, publish-npm]
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.gate.outputs.tag }}
+    permissions:
+      contents: write # flip the verified draft to public/latest
+    steps:
+      - name: Publish GitHub Release if still draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release edit "$TAG" --draft=false --latest
+            echo "Published GitHub release $TAG."
+          else
+            echo "GitHub release $TAG is already published; nothing to do."
+          fi

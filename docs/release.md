@@ -79,7 +79,8 @@ Trigger: pushing a protected tag matching `v*`, or manual `workflow_dispatch`
 with an existing `vX.Y.Z` tag. Concurrency group `release` with
 `cancel-in-progress: false` allows only one release at a time. Top-level token
 permissions are `contents: read`; the workflow never runs on `pull_request`, so
-no secrets or write tokens are exposed to PRs.
+no secrets or write tokens are exposed to PRs. Every third-party action is
+pinned to an exact release commit SHA.
 
 1. **Gate** (`contents: read`, `actions: read`)
    - Checks out the tag, runs `scripts/check-version.ts --tag <tag>` (tag format
@@ -105,10 +106,13 @@ no secrets or write tokens are exposed to PRs.
      `atrium mcp` → `list_boards` through a real MCP stdio client. Any failure
      stops the release.
    - Each archive is uploaded as artifact `release-<platform>`.
-3. **Release job** — runs in the protected `release` environment (required
-   reviewers; only approvals let it start). Permissions: `contents: write`,
-   `actions: read`, `id-token: write`, `attestations: write`,
-   `artifact-metadata: write`.
+3. **Draft and stage job** (`release`, `contents: write`, `actions: read`,
+   protected `release` environment). It has no `id-token` and never runs npm
+   publishing.
+   - If a draft Release for the tag already exists (failed earlier run) it is
+     deleted and recreated; if a published Release already exists its assets
+     are downloaded and reused so reruns can finish post-publish steps without
+     deleting the public release.
    - Downloads all five archives; copies `install.sh` into `dist/release/`.
    - `scripts/release-metadata.ts` writes `SHA256SUMS` (archives + `install.sh`)
      and `provenance.json` (tag, version, commit, repository, run id/url, file
@@ -116,12 +120,9 @@ no secrets or write tokens are exposed to PRs.
    - `scripts/release-notes.ts` writes `RELEASE_NOTES.md` from conventional
      commits in `prev-tag..tag` (`--no-merges`; squash-merged PR titles feed the
      same groups). A first release lists every commit.
-   - `actions/attest-build-provenance@v4` creates GitHub artifact attestations
-     for the archives, `install.sh`, and `SHA256SUMS`.
    - `gh release create "$TAG" --draft --verify-tag ...` creates a **draft**
      GitHub Release with the archives, `install.sh`, `SHA256SUMS`, and
-     `provenance.json`. If a draft for the tag already exists (failed earlier
-     run) it is replaced; an already-published release aborts.
+     `provenance.json`.
    - **Installer test before publishing:** `gh release download` fetches the
      draft assets (authenticated), then `scripts/test-installer.sh` serves them
      on `127.0.0.1`, runs the installer through `curl … | bash` with `--version`
@@ -130,14 +131,35 @@ no secrets or write tokens are exposed to PRs.
      the installed binary. The installer also verifies SHA-256.
    - Stages and validates the six npm package directories
      (`scripts/prepare-npm-packages.ts`, then `npm pack --dry-run` for each)
-     before publishing anything public.
-   - Publishes the GitHub Release: `gh release edit "$TAG" --draft=false
-     --latest`.
-   - Publishes npm packages **platform packages first, launcher last** with
+     before anything is published.
+   - Packages `dist/release` and `dist/npm` as tar archives in the
+     `staged-packages` artifact. Tars preserve executable bits on binaries and
+     `install.sh`, which `upload-artifact` alone does not.
+4. **Attest job** (`attest`, `actions: read`, `id-token: write`,
+   `attestations: write`, `artifact-metadata: write`, no contents write and no
+   application dependency install).
+   - Downloads and extracts the staged release assets.
+   - `actions/attest-build-provenance` creates GitHub artifact attestations for
+     the archives, `install.sh`, and `SHA256SUMS`.
+5. **npm publish job** (`publish-npm`, `actions: read`, `id-token: write`,
+   protected `release` environment; no contents write, no checkout and no
+   application dependencies).
+   - Installs the exact pinned npm CLI (`npm@11.5.1`) on Node 24.
+   - Publishes **platform packages first, launcher last** with
      `npm publish --access public --provenance` using npm trusted publishing
      (OIDC) and provenance. There is no `NPM_TOKEN` or other npm secret in the
-     repository. A failed platform publish stops the job so `@atrium/cli` is not
+     repository.
+   - Before each publish it checks `npm view <name>@<version>` and skips an
+     already-published exact version, so retrying a partial publish resumes
+     safely. A failed platform publish stops the job so `@atrium/cli` is not
      published without its platform packages.
+6. **GitHub Release publish job** (`publish-release`, `contents: write`,
+   protected `release` environment)
+   - Runs only after npm publishing and attestations succeed, then flips the
+     verified draft to public/latest with `gh release edit "$TAG"
+     --draft=false --latest`. If the Release is already public on a rerun it is
+     a no-op. Publishing npm first keeps a failed npm publish from leaving a
+     permanently public, incomplete GitHub Release.
 
 Release job secrets: none. `GITHUB_TOKEN` is the automatic workflow token.
 
@@ -156,16 +178,19 @@ Do these before pushing `v0.1.0`:
 2. **Public repository**: GitHub artifact attestations and npm provenance from
    trusted publishing only work for public repositories/packages.
 3. **Protect `main`**: require pull requests and the CI checks from `ci.yml`
-   (`quality`, `seams-api-mcp`, `seam-ui`, `build`) before merging; do not allow
-   direct pushes or force pushes.
+   (check-run names `Typecheck, lint and format`, `Seam 1 and 2 tests`,
+   `Seam 3 UI tests`, and `Build web and CLI binary`; job ids `quality`,
+   `seams-api-mcp`, `seam-ui`, `build`) before merging; do not allow direct
+   pushes or force pushes.
 4. **Protect release tags**: add a tag protection rule or repository ruleset for
    `v*` so only release managers can create, move, or delete release tags. The
    workflow pushes nothing itself; a maintainer tags after CI is green.
 5. **Create the `release` environment**: Settings → Environments → `release`.
    Add required reviewers (release managers), and restrict deployment branches
    and tags to the tag pattern `v*` (if you intend to use `workflow_dispatch`,
-   also allow `main`, since a dispatch run's ref is the selected branch). Every
-   publish step waits for this approval.
+   also allow `main`, since a dispatch run's ref is the selected branch). The
+   `release`, `publish-npm`, and `publish-release` jobs wait for this approval.
+   npm trusted publishing requires the OIDC environment claim to be `release`.
 6. **Actions settings**: leave workflow token permissions read-only by default
    (the workflow requests its write permissions per job), and allow GitHub
    Actions to mint OIDC tokens where enabled by your org policy. No npm token
@@ -271,10 +296,13 @@ git push origin v0.1.0
 
 1. The tag push starts `release.yml`; the gate must pass (tag/version match,
    commit on `main`, green `ci.yml`).
-2. A reviewer approves the `release` environment run.
+2. A reviewer approves the protected `release` environment jobs: draft
+   assembly/installer verification, npm publishing, and public GitHub Release
+   publication.
 3. The build matrix builds and smokes all five platforms, then the release job
-   creates the draft, tests the installer against the draft, publishes the
-   GitHub Release, and publishes npm platform packages followed by the launcher.
+   creates the draft and tests the installer against it, the attest job records
+   provenance, the npm job publishes platform packages followed by the launcher,
+   and finally the public GitHub Release is flipped to latest.
 4. Verify afterwards:
    - `curl -fsSL https://github.com/OWNER/REPO/releases/download/v0.1.0/install.sh | sh -s -- --version v0.1.0`
      (or the `/releases/latest/download/install.sh` form for the latest release).
@@ -314,12 +342,16 @@ any existing installation untouched. Windows uses npm or the `.zip` archive.
   published. Fix the problem, delete the draft (`gh release delete vX.Y.Z
   --yes`; the tag is kept) and re-run the workflow for the tag. Re-running
   replaces an existing draft.
-- **GitHub Release published, npm publish fails**: fix forward. Publish the
-  remaining platform package(s) first and `@atrium/cli` last through the same
-  OIDC workflow (re-run after removing/repairing nothing in the published
-  release; if the release-already-published guard stops the job, run the npm
-  publish step from a workflow dispatch or a patch release). Never publish the
-  launcher while a platform package is missing.
+- **npm publish fails**: the GitHub Release stays a draft and no public,
+  incomplete Release is left behind. Fix the cause and re-run the workflow (or
+  failed jobs) for the same tag: nodes that already have that exact package
+  version on npm are skipped, remaining platform packages publish first, and
+  the launcher publishes last. Then `publish-release` makes the draft public.
+- **GitHub Release publication fails after npm succeeded**: re-run the workflow;
+  the `release` job reuses the already-published Release assets, `publish-npm`
+  skips already-published exact versions, and `publish-release` flips the draft
+  public. Do not delete a published Release or publish the launcher while a
+  platform package is missing.
 - **Bad release published**: npm unpublish is only allowed for a short window
   (72 hours, no dependent packages); otherwise `npm deprecate @atrium/cli@0.1.0
   "…"` and each platform package, and publish a patch (`v0.1.1`) from a new
