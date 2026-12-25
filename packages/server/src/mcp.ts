@@ -117,6 +117,7 @@ function boardView(board: BoardSummary) {
 
 export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<void> {
   const server = new McpServer({ name: "atrium", version: "0.1.0" });
+  const sessionId = crypto.randomUUID();
   let keepalive: WebSocket | null = null;
 
   /** Agent label from ATRIUM_AGENT_LABEL override, then the MCP handshake client name, then "Agent". */
@@ -125,6 +126,16 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     if (override) return override.slice(0, 120);
     const name = server.server.getClientVersion()?.name?.trim();
     return name ? name.slice(0, 120) : "Agent";
+  }
+
+  function presenceMeta() {
+    const client = server.server.getClientVersion();
+    return {
+      session_id: sessionId,
+      label: agentLabel(),
+      client_name: client?.name?.trim() || null,
+      client_version: client?.version?.trim() || null,
+    };
   }
 
   /** Every daemon call from MCP carries the trusted agent actor headers for the change log. */
@@ -140,6 +151,29 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     });
   }
 
+  /** Presence notifications are best effort and must never block or fail a tool call. */
+  async function notifyPresence(
+    apiPath: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    try {
+      const runtime = await connectDaemon();
+      await apiRequest(runtime, "POST", apiPath, { ...presenceMeta(), ...extra });
+    } catch {
+      // The daemon may still be starting; the next tool call retries.
+    }
+  }
+
+  /** The Garden association of a tool call is the Garden resolved by its garden_id (or folder). */
+  function presenceGardenId(args: Record<string, unknown> | undefined): string | null {
+    const gardenId = typeof args?.garden_id === "string" ? args.garden_id : undefined;
+    try {
+      return resolveGardenForCall(gardenId).id;
+    } catch {
+      return null;
+    }
+  }
+
   /** Ensure the daemon is up and hold one WebSocket so it counts this MCP session as active. */
   async function connectDaemon(): Promise<DaemonRuntime> {
     const runtime = await ensureDaemon(options.spawnSpec);
@@ -149,9 +183,16 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       keepalive.readyState === WebSocket.CLOSING
     ) {
       try {
-        const socket = new WebSocket(
-          `ws://127.0.0.1:${runtime.port}/ws?token=${encodeURIComponent(runtime.token)}&client=mcp`,
-        );
+        const meta = presenceMeta();
+        const params = new URLSearchParams({
+          token: runtime.token,
+          client: "mcp",
+          presence_session: meta.session_id,
+          presence_label: meta.label,
+        });
+        if (meta.client_name) params.set("presence_client", meta.client_name);
+        if (meta.client_version) params.set("presence_version", meta.client_version);
+        const socket = new WebSocket(`ws://127.0.0.1:${runtime.port}/ws?${params.toString()}`);
         socket.addEventListener("error", () => {});
         socket.addEventListener("close", () => {
           if (keepalive === socket) keepalive = null;
@@ -163,6 +204,27 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     }
     return runtime;
   }
+
+  // Every registered tool refreshes this session's presence before doing its work.
+  type ToolCallback = (args: Record<string, unknown>, extra: unknown) => Promise<unknown>;
+  const registerTool = server.registerTool.bind(server) as (
+    name: string,
+    config: unknown,
+    callback: ToolCallback,
+  ) => unknown;
+  (server as unknown as { registerTool: typeof registerTool }).registerTool = (
+    name,
+    config,
+    callback,
+  ) =>
+    registerTool(name, config, async (args, extra) => {
+      const gardenId = presenceGardenId(args);
+      await notifyPresence("/api/presence/activity", {
+        ...(gardenId ? { garden_id: gardenId } : {}),
+        tool: name,
+      });
+      return callback(args ?? {}, extra);
+    });
 
   const gardenOutput = z.object({
     id: z.string(),
@@ -404,6 +466,9 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     process.exit(0);
   };
   server.server.onclose = exitCleanly;
+  server.server.oninitialized = () => {
+    void notifyPresence("/api/presence/connect");
+  };
   process.stdin.on("end", exitCleanly);
   process.once("SIGTERM", exitCleanly);
   process.once("SIGINT", exitCleanly);

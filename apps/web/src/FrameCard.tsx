@@ -13,6 +13,7 @@ export function FrameCard({ card }: { card: Card }) {
   const meta = kindMeta("frame");
   const cards = useAtrium((state) => state.cards);
   const selected = useAtrium((state) => state.selectedCardId === card.id);
+  const agentChanged = useAtrium((state) => state.highlightedCardIds.includes(card.id));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text ?? "");
   const [conflict, setConflict] = useState(false);
@@ -259,6 +260,7 @@ export function FrameCard({ card }: { card: Card }) {
       aria-label={`Frame card${title ? `: ${title}` : ""}`}
       data-card-id={card.id}
       data-selected={selected ? "true" : undefined}
+      data-agent-changed={agentChanged ? "true" : undefined}
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
     >

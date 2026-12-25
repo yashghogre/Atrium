@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { type Board, type ChangeEvent, getClientOrigin } from "./api";
+import { type Board, type ChangeEvent, getClientOrigin, type PresenceEvent } from "./api";
 import { BoardCanvas } from "./BoardCanvas";
 import { Inspector } from "./Inspector";
+import { PresencePills } from "./PresencePills";
 import { SaveTemplateButton } from "./SaveTemplateButton";
 import { SearchPalette } from "./SearchPalette";
 import { SettingsPanel } from "./SettingsPanel";
@@ -355,6 +356,7 @@ function Stage({
               </span>
               <h1 className="crumbTitle">{activeBoard.title}</h1>
             </div>
+            <PresencePills />
           </div>
           <div className="topbarRight">
             <button
@@ -412,6 +414,8 @@ export function App() {
           const data = JSON.parse(String(event.data)) as { type?: string };
           if (data.type === "change") {
             void useAtrium.getState().handleChangeEvent(data as ChangeEvent);
+          } else if (data.type === "presence") {
+            useAtrium.getState().setPresenceSessions((data as PresenceEvent).sessions ?? []);
           }
         } catch {
           // Ignore malformed frames; the socket stays open for later events.

@@ -17,6 +17,7 @@ import {
   type Garden,
   type GifCacheResponse,
   getClientOrigin,
+  type PresenceSession,
   type SettingsState,
   type TemplateSummary,
   uploadAsset,
@@ -67,6 +68,9 @@ interface AtriumState {
   ready: boolean;
   error: string | null;
   actionError: string | null;
+  presenceSessions: PresenceSession[];
+  highlightedCardIds: string[];
+  setPresenceSessions: (sessions: PresenceSession[]) => void;
   init: () => Promise<void>;
   loadSettings: () => Promise<void>;
   saveGifProviderKey: (apiKey: string) => Promise<boolean>;
@@ -260,6 +264,26 @@ export const useAtrium = create<AtriumState>((set, get) => {
   let remoteRefreshRunning = false;
   let remoteRefreshQueued = false;
   let cameraSaveChain: Promise<void> = Promise.resolve();
+  const AGENT_HIGHLIGHT_MS = 1800;
+  const highlightTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function highlightAgentCards(cardIds: string[]): void {
+    if (cardIds.length === 0) return;
+    set((state) => ({
+      highlightedCardIds: [...new Set([...state.highlightedCardIds, ...cardIds])],
+    }));
+    for (const cardId of cardIds) {
+      const existing = highlightTimers.get(cardId);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        highlightTimers.delete(cardId);
+        set((state) => ({
+          highlightedCardIds: state.highlightedCardIds.filter((id) => id !== cardId),
+        }));
+      }, AGENT_HIGHLIGHT_MS);
+      highlightTimers.set(cardId, timer);
+    }
+  }
 
   function setBoardRev(boardId: string, rev: number): void {
     if (!Number.isFinite(rev)) return;
@@ -441,6 +465,10 @@ export const useAtrium = create<AtriumState>((set, get) => {
     ready: false,
     error: null,
     actionError: null,
+    presenceSessions: [],
+    highlightedCardIds: [],
+
+    setPresenceSessions: (sessions) => set({ presenceSessions: sessions }),
 
     init: async () => {
       const { token, gardenId: requested } = readTokenFromLocation();
@@ -874,6 +902,9 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const state = get();
       if (!state.token || event.garden_id !== state.gardenId) return;
       if (event.origin && event.origin === getClientOrigin()) return;
+      if (event.actor_kind === "agent" && event.changed.cards.length > 0) {
+        highlightAgentCards(event.changed.cards);
+      }
       if (event.op === "board.camera" || event.op === "board.touch") {
         if (typeof event.board_rev === "number" && event.board_id) {
           setBoardRev(event.board_id, event.board_rev);

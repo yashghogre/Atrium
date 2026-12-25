@@ -1,5 +1,7 @@
 import type { Server, ServerWebSocket } from "bun";
+import { broadcastPresence } from "./events";
 import { createHandler, type DaemonContext, resolveWebDist, type WsData } from "./http";
+import { PresenceRegistry } from "./presence";
 import {
   acquireDaemonLock,
   checkHealth,
@@ -18,12 +20,16 @@ export async function runDaemon(): Promise<void> {
 
   let server: Server<WsData> | null = null;
   let idleTimer: ReturnType<typeof setInterval> | null = null;
+  let presenceTimer: ReturnType<typeof setInterval> | null = null;
   let context: DaemonContext | null = null;
   let runtime: DaemonRuntime | null = null;
 
   const shutdown = () => {
     if (idleTimer) clearInterval(idleTimer);
     idleTimer = null;
+    if (presenceTimer) clearInterval(presenceTimer);
+    presenceTimer = null;
+    if (context) context.presence.clear();
     if (server) {
       try {
         server.stop(true);
@@ -67,6 +73,7 @@ export async function runDaemon(): Promise<void> {
       webDist: resolveWebDist(),
       stores: new Map(),
       wsClients: new Set<ServerWebSocket<WsData>>(),
+      presence: new PresenceRegistry(),
     };
     const ctx = context;
     const handler = createHandler(ctx);
@@ -88,6 +95,11 @@ export async function runDaemon(): Promise<void> {
         shutdown();
       }
     }, tick);
+
+    const presenceTick = Math.max(25, Math.min(500, Math.floor(ctx.presence.windowMs / 4)));
+    presenceTimer = setInterval(() => {
+      if (ctx.presence.sweep()) broadcastPresence(ctx);
+    }, presenceTick);
 
     const onSignal = () => {
       shutdown();

@@ -16,17 +16,27 @@ import {
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
-import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
+import { actorFromRequest, broadcastChange, broadcastPresence, originFromRequest } from "./events";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
 import { handleChangeRoute } from "./httpChanges";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
+import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
 import { handleTemplateRoute } from "./httpTemplates";
+import type { PresenceRegistry } from "./presence";
+
+export interface WsPresence {
+  sessionId: string;
+  label: string;
+  clientName: string | null;
+  clientVersion: string | null;
+}
 
 export interface WsData {
   client: string;
+  presence?: WsPresence;
 }
 
 export interface DaemonContext {
@@ -37,6 +47,7 @@ export interface DaemonContext {
   webDist: string | null;
   stores: Map<string, GardenStore>;
   wsClients: Set<ServerWebSocket<WsData>>;
+  presence: PresenceRegistry;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -273,6 +284,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
     }
     return jsonError(405, "method_not_allowed", "Use GET or PATCH.");
   }
+  const presenceResponse = await handlePresenceRoute(ctx, request, url);
+  if (presenceResponse) return presenceResponse;
   const searchResponse = await handleSearchRoute(ctx, request, url);
   if (searchResponse) return searchResponse;
   const changeResponse = await handleChangeRoute(ctx, request, url);
@@ -301,7 +314,16 @@ export function createHandler(ctx: DaemonContext) {
           return jsonError(401, "unauthorized", "A valid token is required.");
         }
         const client = url.searchParams.get("client") ?? "web";
-        if (server.upgrade(request, { data: { client } })) return undefined;
+        const sessionId = url.searchParams.get("presence_session")?.trim();
+        const presence: WsPresence | undefined = sessionId
+          ? {
+              sessionId: sessionId.slice(0, 200),
+              label: url.searchParams.get("presence_label") ?? "Agent",
+              clientName: url.searchParams.get("presence_client"),
+              clientVersion: url.searchParams.get("presence_version"),
+            }
+          : undefined;
+        if (server.upgrade(request, { data: { client, presence } })) return undefined;
         return jsonError(400, "bad_request", "WebSocket upgrade required.");
       }
 
@@ -325,7 +347,18 @@ export function createHandler(ctx: DaemonContext) {
       open(ws: ServerWebSocket<WsData>) {
         ctx.wsClients.add(ws);
         ctx.lastActivity = Date.now();
+        if (ws.data.presence) {
+          const presence = ws.data.presence;
+          ctx.presence.attach(ws, {
+            session_id: presence.sessionId,
+            label: presence.label,
+            client_name: presence.clientName,
+            client_version: presence.clientVersion,
+          });
+        }
         ws.send(JSON.stringify({ type: "hello", client: ws.data.client }));
+        if (ws.data.presence) broadcastPresence(ctx);
+        else ws.send(JSON.stringify({ type: "presence", ...ctx.presence.snapshot() }));
       },
       message(ws: ServerWebSocket<WsData>, message: string | Buffer) {
         ctx.lastActivity = Date.now();
@@ -334,6 +367,7 @@ export function createHandler(ctx: DaemonContext) {
       close(ws: ServerWebSocket<WsData>) {
         ctx.wsClients.delete(ws);
         ctx.lastActivity = Date.now();
+        if (ctx.presence.detach(ws)) broadcastPresence(ctx);
       },
     },
   };

@@ -5,6 +5,7 @@ import { useAtrium } from "./store";
 
 export function PortalCard({ card }: { card: Card }) {
   const selected = useAtrium((state) => state.selectedCardId === card.id);
+  const agentChanged = useAtrium((state) => state.highlightedCardIds.includes(card.id));
   const targetId = card.body.target_board_id ?? null;
   const target = useAtrium((state) => state.boards.find((board) => board.id === targetId) ?? null);
   const stopDragRef = useRef<(() => void) | null>(null);
@@ -85,6 +86,7 @@ export function PortalCard({ card }: { card: Card }) {
       aria-label={`Portal card: ${title}`}
       data-card-id={card.id}
       data-selected={selected ? "true" : undefined}
+      data-agent-changed={agentChanged ? "true" : undefined}
       onPointerDown={onPointerDown}
     >
       <span className="portalIcon" aria-hidden="true">

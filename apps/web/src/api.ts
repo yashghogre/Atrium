@@ -196,6 +196,24 @@ export interface ChangeEvent {
   created_at: string;
 }
 
+export interface PresenceSession {
+  session_id: string;
+  label: string;
+  client_name: string | null;
+  client_version: string | null;
+  garden_id: string | null;
+  tool: string | null;
+  last_tool_call: string | null;
+  connected_at: string;
+}
+
+export interface PresenceEvent {
+  type: "presence";
+  sessions: PresenceSession[];
+  count: number;
+  window_ms: number;
+}
+
 const clientOrigin =
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()

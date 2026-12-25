@@ -42,8 +42,7 @@ export function eventEnvelope(
   return { type: "change", garden_id: gardenId, origin, ...data };
 }
 
-export function broadcastEvent(ctx: DaemonContext, event: ChangeEvent): void {
-  const payload = JSON.stringify(event);
+function sendToClients(ctx: DaemonContext, payload: string): void {
   for (const ws of ctx.wsClients) {
     try {
       ws.send(payload);
@@ -51,6 +50,14 @@ export function broadcastEvent(ctx: DaemonContext, event: ChangeEvent): void {
       // A closing socket must not break the write that already committed.
     }
   }
+}
+
+export function broadcastEvent(ctx: DaemonContext, event: ChangeEvent): void {
+  sendToClients(ctx, JSON.stringify(event));
+}
+
+export function broadcastPresence(ctx: DaemonContext): void {
+  sendToClients(ctx, JSON.stringify({ type: "presence", ...ctx.presence.snapshot() }));
 }
 
 export function broadcastChange(

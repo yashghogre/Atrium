@@ -77,6 +77,7 @@ export function TextCard({ card }: { card: Card }) {
   const chartData = chart ? chartDataFromBody(card.body) : null;
   const locked = media || chart;
   const selected = useAtrium((state) => state.selectedCardId === card.id);
+  const agentChanged = useAtrium((state) => state.highlightedCardIds.includes(card.id));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(card.body.text ?? "");
   const [conflict, setConflict] = useState(false);
@@ -382,6 +383,7 @@ export function TextCard({ card }: { card: Card }) {
       data-card-id={card.id}
       data-accent={accent.id === "default" ? undefined : accent.id}
       data-selected={selected ? "true" : undefined}
+      data-agent-changed={agentChanged ? "true" : undefined}
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
     >
