@@ -6,7 +6,7 @@ description: Work in an Atrium Garden through the Atrium MCP server. Use when a 
 # Atrium
 
 Atrium is a local-first visual workspace where a person and coding agents plan, understand and track project work on shared Boards in a Garden.
-Each project Garden lives in `.atrium/atrium.sqlite`; agents reach it through the Atrium MCP server.
+Each project Garden lives in `.atrium/atrium.sqlite`; agents reach it through the Atrium MCP server over stdio (`atrium mcp`) or the daemon's authenticated loopback HTTP endpoint (`POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <token>` from `~/.atrium/daemon.json`).
 
 ## Start here
 

@@ -2,7 +2,8 @@
 
 ## Resolving the Garden
 
-- By default every tool uses the Garden for the current project folder (walks up from cwd to `.atrium/atrium.sqlite`).
+- Transports: stdio via `atrium mcp`, or loopback HTTP `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <token>` (port and token live owner-only in `~/.atrium/daemon.json`, written by `atrium open`). Both expose the same tools, schemas, annotations, structured errors and actor labels.
+- By default every tool uses the Garden for the current project folder (walks up from cwd to `.atrium/atrium.sqlite`; over HTTP this is the daemon's project folder).
 - Pass `garden_id` only to target another registered Garden explicitly.
 - `list_gardens` needs no Garden or `garden_id`.
 - Reads never create a Garden, never modify data and never edit `AGENTS.md`.

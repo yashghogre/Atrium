@@ -45,6 +45,28 @@ atrium list                  # list registered Gardens
 atrium mcp                   # stdio MCP server entry for coding agents
 ```
 
+## MCP transports
+
+Agents can connect over stdio with `atrium mcp`, or over the daemon's loopback HTTP
+MCP endpoint. `atrium open` starts the daemon and writes its OS-assigned port and
+bearer token to `~/.atrium/daemon.json` (owner-only). Every HTTP MCP request must
+send the token:
+
+```sh
+curl -sS -X POST "http://127.0.0.1:<port>/mcp" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-client","version":"1.0.0"}}}'
+```
+
+Both transports expose the same tools, schemas, annotations, actor labels,
+confirmation flows and structured errors. The HTTP endpoint is loopback-only and
+requires the bearer token; unauthenticated or wrong-token requests get `401`.
+MCP clients using streamable HTTP keep the `Mcp-Session-Id` response header on
+later requests. The default Garden is resolved from the daemon's project folder;
+pass `garden_id` for other registered Gardens.
+
 ## Development
 
 ```sh

@@ -27,6 +27,7 @@ import { handleEdgeRoute } from "./httpEdges";
 import { handleExportRoute } from "./httpExports";
 import { handleGifRoute } from "./httpGifs";
 import { handleIconRoute } from "./httpIcons";
+import { handleMcpRoute } from "./httpMcp";
 import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
 import {
@@ -57,6 +58,7 @@ export interface WsData {
 export interface DaemonContext {
   token: string;
   pid: number;
+  port: number;
   startedAt: number;
   lastActivity: number;
   webDist: string | null;
@@ -293,6 +295,22 @@ export function createHandler(ctx: DaemonContext) {
   return {
     async fetch(request: Request, server: Server<WsData>): Promise<Response | undefined> {
       const url = new URL(request.url);
+
+      if (url.pathname === "/mcp") {
+        const token = bearerToken(request);
+        if (!token || !tokensEqual(token, ctx.token)) {
+          return jsonError(401, "unauthorized", "A valid token is required.");
+        }
+        ctx.lastActivity = Date.now();
+        try {
+          return await handleMcpRoute(ctx, request);
+        } catch (error) {
+          console.error("[atrium daemon] MCP request failed:", error);
+          return jsonError(500, "internal", "Internal daemon error.");
+        } finally {
+          ctx.lastActivity = Date.now();
+        }
+      }
 
       if (url.pathname === "/ws") {
         const token = url.searchParams.get("token") ?? "";

@@ -1,11 +1,45 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { BUN_BIN, CLI_ENTRY, type TestWorkspace } from "./workspace";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { BUN_BIN, CLI_ENTRY, type OpenResult, type TestWorkspace } from "./workspace";
 
 export interface McpSession {
   client: Client;
   transport: StdioClientTransport;
   close: () => Promise<void>;
+}
+
+export interface HttpMcpSession {
+  client: Client;
+  transport: StreamableHTTPClientTransport;
+  close: () => Promise<void>;
+}
+
+/** Drive the daemon's loopback HTTP MCP endpoint with the real streamable HTTP client. */
+export async function connectMcpHttp(
+  open: OpenResult,
+  options: { clientName?: string; token?: string | null } = {},
+): Promise<HttpMcpSession> {
+  const headers: Record<string, string> = {};
+  const token = options.token === undefined ? open.token : options.token;
+  if (token) headers.authorization = `Bearer ${token}`;
+  const transport = new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${open.port}/mcp`),
+    { requestInit: { headers } },
+  );
+  const client = new Client({
+    name: options.clientName ?? "atrium-http-seam-test",
+    version: "0.1.0",
+  });
+  await client.connect(transport);
+  return {
+    client,
+    transport,
+    close: async () => {
+      await transport.terminateSession().catch(() => {});
+      await client.close().catch(() => {});
+    },
+  };
 }
 
 /** Drive the real `atrium mcp` stdio entry with a real MCP client. */
@@ -122,7 +156,7 @@ export interface ToolCallOutcome<T = unknown> {
 
 /** Call any MCP tool and read its structured result or structured error payload. */
 export async function callTool<T = unknown>(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<ToolCallOutcome<T>> {
@@ -142,21 +176,21 @@ export async function callTool<T = unknown>(
 }
 
 export function callListBoards(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { garden_id?: string } = {},
 ): Promise<ToolCallOutcome<ListBoardsResult>> {
   return callTool<ListBoardsResult>(session, "list_boards", args);
 }
 
 export function callCreateBoard(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: Record<string, unknown>,
 ): Promise<ToolCallOutcome<WriteBoardResult>> {
   return callTool<WriteBoardResult>(session, "create_board", args);
 }
 
 export function callUpdateBoard(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     board_id: string;
     patch: Record<string, unknown>;
@@ -184,7 +218,7 @@ export interface CreateEdgesResult {
 }
 
 export function callCreateEdges(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     board_id: string;
     edges: Array<Record<string, unknown>>;
@@ -206,7 +240,7 @@ export interface DeleteEdgesResult {
 }
 
 export function callDeleteEdges(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     edges: Array<{ id: string; expected_rev: number }>;
     dry_run?: boolean;
@@ -230,7 +264,7 @@ export interface DeleteNodesResult {
 }
 
 export function callDeleteNodes(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     nodes: Array<{ id: string; expected_rev: number }>;
     dry_run?: boolean;
@@ -250,7 +284,7 @@ export interface PatchBoardResult {
 }
 
 export function callPatchBoard(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     board_id: string;
     ops: Array<Record<string, unknown>>;
@@ -270,14 +304,14 @@ export interface CreateGardenResult {
 }
 
 export function callCreateGarden(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { path: string; name?: string },
 ): Promise<ToolCallOutcome<CreateGardenResult>> {
   return callTool<CreateGardenResult>(session, "create_garden", args);
 }
 
 export function callSearch(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     query: string;
     garden_id?: string;
@@ -303,7 +337,9 @@ export interface ListGardensResult {
   gardens: GardenView[];
 }
 
-export function callListGardens(session: McpSession): Promise<ToolCallOutcome<ListGardensResult>> {
+export function callListGardens(
+  session: McpSession | HttpMcpSession,
+): Promise<ToolCallOutcome<ListGardensResult>> {
   return callTool<ListGardensResult>(session, "list_gardens", {});
 }
 
@@ -375,7 +411,7 @@ export interface BoardOutlineView {
 }
 
 export function callGetBoardOutline(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { board_id: string; garden_id?: string },
 ): Promise<ToolCallOutcome<BoardOutlineView>> {
   return callTool<BoardOutlineView>(session, "get_board_outline", args);
@@ -415,7 +451,7 @@ export interface ContextView {
 }
 
 export function callGetContext(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { board_id?: string; garden_id?: string } = {},
 ): Promise<ToolCallOutcome<ContextView>> {
   return callTool<ContextView>(session, "get_context", args);
@@ -457,7 +493,7 @@ export interface SubgraphView {
 }
 
 export function callGetSubgraph(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { id: string; depth?: number; garden_id?: string },
 ): Promise<ToolCallOutcome<SubgraphView>> {
   return callTool<SubgraphView>(session, "get_subgraph", args);
@@ -479,7 +515,7 @@ export interface SkillTopicView {
 }
 
 export function callReadSkill(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { topic?: string } = {},
 ): Promise<ToolCallOutcome<SkillIndexView | SkillTopicView>> {
   return callTool<SkillIndexView | SkillTopicView>(session, "read_skill", args);
@@ -597,7 +633,7 @@ export interface SetDiagramThemeResult {
 }
 
 export function callCreateDiagram(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     board_id: string;
     diagram_type: string;
@@ -611,7 +647,7 @@ export function callCreateDiagram(
 }
 
 export function callAddDiagramNodes(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     nodes: Array<Record<string, unknown>>;
@@ -623,7 +659,7 @@ export function callAddDiagramNodes(
 }
 
 export function callUpdateDiagramNodes(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     nodes: Array<Record<string, unknown>>;
@@ -635,7 +671,7 @@ export function callUpdateDiagramNodes(
 }
 
 export function callConnectDiagramNodes(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     edges: Array<Record<string, unknown>>;
@@ -647,7 +683,7 @@ export function callConnectDiagramNodes(
 }
 
 export function callDeleteDiagramElements(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     ids: string[];
@@ -673,7 +709,7 @@ export interface RevertDryRunResult {
 }
 
 export function callRevertChange(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     rev: number;
     dry_run?: boolean;
@@ -685,7 +721,7 @@ export function callRevertChange(
 }
 
 export function callLayoutDiagram(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     algorithm?: string;
@@ -699,7 +735,7 @@ export function callLayoutDiagram(
 }
 
 export function callGetDiagram(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { diagram_id: string; garden_id?: string },
 ): Promise<ToolCallOutcome<DiagramView>> {
   return callTool<DiagramView>(session, "get_diagram", args);
@@ -738,7 +774,7 @@ export interface ImportMermaidResult {
 }
 
 export function callApplyMermaid(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     source: string;
@@ -750,7 +786,7 @@ export function callApplyMermaid(
 }
 
 export function callImportMermaid(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     board_id: string;
     source: string;
@@ -764,7 +800,7 @@ export function callImportMermaid(
 }
 
 export function callSetDiagramTheme(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: {
     diagram_id: string;
     preset?: string;
@@ -777,7 +813,7 @@ export function callSetDiagramTheme(
 }
 
 export function callSearchIcons(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { query: string; limit?: number; garden_id?: string },
 ): Promise<ToolCallOutcome<SearchIconsResult>> {
   return callTool<SearchIconsResult>(session, "search_icons", args);
@@ -811,7 +847,7 @@ export interface ValidationResultView {
 }
 
 export function callValidateBoard(
-  session: McpSession,
+  session: McpSession | HttpMcpSession,
   args: { board_id: string; garden_id?: string },
 ): Promise<ToolCallOutcome<ValidationResultView>> {
   return callTool<ValidationResultView>(session, "validate_board", args);

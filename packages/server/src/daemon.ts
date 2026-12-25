@@ -69,6 +69,7 @@ export async function runDaemon(): Promise<void> {
     context = {
       token,
       pid: process.pid,
+      port: 0,
       startedAt,
       lastActivity: startedAt,
       webDist: resolveWebDist(),
@@ -87,6 +88,7 @@ export async function runDaemon(): Promise<void> {
       websocket: handler.websocket,
     });
 
+    ctx.port = server.port as number;
     runtime = { pid: process.pid, port: server.port as number, token, startedAt };
     writeRuntimeFile(runtime);
 
