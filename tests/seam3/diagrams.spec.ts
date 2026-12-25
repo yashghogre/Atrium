@@ -412,3 +412,118 @@ test("builds a native diagram with palette nodes, Connect, styled edges, Tidy un
   await expect(page.getByRole("button", { name: "Edge Decision to Start" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Node API, box", exact: true })).toBeVisible();
 });
+
+test("multi-selects nodes and Tidies only the selection, with undo restoring all positions", async ({
+  page,
+}) => {
+  ws.initGarden("alpha");
+  const open = await ws.open("alpha");
+  const boards = await ws.api<{ boards: Array<{ id: string; space: string }> }>(
+    open,
+    `/api/gardens/${open.gardenId}/boards`,
+  );
+  const map = boards.body.boards.find((board) => board.space === "map");
+  if (!map) throw new Error("Expected Map board");
+  const created = await ws.api<{
+    card: { id: string };
+    diagram: { id: string };
+  }>(open, `/api/boards/${map.id}/diagrams`, {
+    method: "POST",
+    body: { diagram_type: "flowchart", title: "Selection flow", x: 60, y: 100 },
+  });
+  expect(created.status).toBe(201);
+  const diagramId = created.body.diagram.id;
+  const cardId = created.body.card.id;
+  const added = await ws.api<{ rev: number }>(open, `/api/diagrams/${diagramId}/nodes`, {
+    method: "POST",
+    body: {
+      expected_rev: 1,
+      nodes: [
+        { id: "a", shape: "box", label: "A", x: 100, y: 500, w: 140, h: 52 },
+        { id: "b", shape: "diamond", label: "B", x: 700, y: 100, w: 150, h: 84 },
+        { id: "c", shape: "pill", label: "C", x: 900, y: 650, w: 128, h: 46 },
+      ],
+    },
+  });
+  expect(added.status).toBe(201);
+  const connected = await ws.api(open, `/api/diagrams/${diagramId}/edges`, {
+    method: "POST",
+    body: {
+      expected_rev: 2,
+      edges: [
+        { id: "e1", from: "a", to: "b" },
+        { id: "e2", from: "b", to: "c" },
+      ],
+    },
+  });
+  expect(connected.status).toBe(201);
+
+  await page.goto(open.url.toString());
+  const card = page.getByRole("article", { name: /Diagram card: Selection flow/ });
+  await expect(card).toBeVisible();
+  const toolbar = page.getByRole("toolbar", { name: "Diagram tools" });
+  await expect(toolbar).toBeVisible();
+
+  const before = await ws.api<DiagramResponse>(open, `/api/diagrams/${diagramId}`);
+  const nodeA = page.getByRole("button", { name: "Node A, box", exact: true });
+  const nodeB = page.getByRole("button", { name: "Node B, diamond", exact: true });
+  await nodeA.click();
+  await nodeB.click({ modifiers: ["Shift"] });
+  const tidySelection = toolbar.getByRole("button", { name: "Tidy selection", exact: true });
+  await expect(tidySelection).toBeEnabled();
+
+  const tidyResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api/diagrams/${diagramId}/layout` &&
+      response.ok(),
+  );
+  await tidySelection.click();
+  const response = await tidyResponse;
+  const requestBody = response.request().postDataJSON() as {
+    scope?: { node_ids?: string[] };
+    direction?: string;
+  };
+  expect(requestBody.scope?.node_ids?.slice().sort()).toEqual(["a", "b"]);
+  expect(requestBody.direction).toBe("TB");
+  const tidyPayload = (await response.json()) as DiagramResponse & {
+    positions: Array<{ id: string; x: number; y: number }>;
+  };
+  expect(tidyPayload.positions.map((position) => position.id).sort()).toEqual(["a", "b"]);
+
+  const beforeById = new Map(before.body.diagram.graph.nodes.map((node) => [node.id, node]));
+  const afterById = new Map(
+    tidyPayload.diagram.graph.nodes.map((node) => [node.id, { x: node.x, y: node.y }]),
+  );
+  const untouched = beforeById.get("c");
+  const stillC = afterById.get("c");
+  if (!untouched || !stillC) throw new Error("Expected unselected node C");
+  expect(stillC).toEqual({ x: untouched.x, y: untouched.y });
+  const moved = ["a", "b"].some((id) => {
+    const beforeNode = beforeById.get(id);
+    const afterNode = afterById.get(id);
+    return (
+      beforeNode && afterNode && (beforeNode.x !== afterNode.x || beforeNode.y !== afterNode.y)
+    );
+  });
+  expect(moved).toBe(true);
+
+  const undoKey = process.platform === "darwin" ? "Meta+z" : "Control+z";
+  const undoResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/undo") &&
+      response.ok(),
+  );
+  const diagramRefetch = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/diagrams/${cardId}` &&
+      response.ok(),
+  );
+  await page.keyboard.press(undoKey);
+  await undoResponse;
+  await diagramRefetch;
+  const afterUndo = await ws.api<DiagramResponse>(open, `/api/diagrams/${diagramId}`);
+  expect(afterUndo.body.diagram.graph.nodes).toEqual(before.body.diagram.graph.nodes);
+});

@@ -198,7 +198,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   const [diagram, setDiagram] = useState<DiagramDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectMode, setConnectMode] = useState(false);
   const [connectSource, setConnectSource] = useState<string | null>(null);
@@ -264,9 +264,10 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   // Drop selections that no longer exist after a refetch, and refresh the drafts.
   useEffect(() => {
     if (!diagram) return;
-    if (selectedNodeId && !diagram.graph.nodes.some((node) => node.id === selectedNodeId)) {
-      setSelectedNodeId(null);
-    }
+    setSelectedNodeIds((previous) => {
+      const next = previous.filter((id) => diagram.graph.nodes.some((node) => node.id === id));
+      return next.length === previous.length ? previous : next;
+    });
     if (selectedEdgeId) {
       const edge = diagram.graph.edges.find((item) => item.id === selectedEdgeId);
       if (!edge) setSelectedEdgeId(null);
@@ -280,12 +281,12 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
           : diagram.graph.edges.some((edge) => edge.id === picker.id);
       if (!exists) setGifPickerTarget(null);
     }
-    if (selectedNodeId) {
-      const node = diagram.graph.nodes.find((item) => item.id === selectedNodeId);
+    if (selectedNodeIds.length === 1) {
+      const node = diagram.graph.nodes.find((item) => item.id === selectedNodeIds[0]);
       if (node?.kind === "note") setNoteTextDraft(node.text ?? "");
       if (node?.kind === "legend") setLegendItemsDraft((node.items ?? []).join("\n"));
     }
-  }, [diagram, selectedNodeId, selectedEdgeId]);
+  }, [diagram, selectedNodeIds, selectedEdgeId]);
 
   async function runMutation<T>(
     path: string,
@@ -437,7 +438,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       { ids, expected_rev: current.rev, confirmation_token: confirmationToken },
     );
     if (payload) {
-      setSelectedNodeId(null);
+      setSelectedNodeIds([]);
       setSelectedEdgeId(null);
     }
   }
@@ -452,7 +453,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     );
     const created = payload?.nodes ?? [];
     if (created[0]) {
-      setSelectedNodeId(created[0].id);
+      setSelectedNodeIds([created[0].id]);
       setSelectedEdgeId(null);
     }
     return created;
@@ -561,12 +562,13 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     ]);
   }
 
-  async function runTidy(): Promise<void> {
+  async function runTidy(scopeIds?: string[]): Promise<void> {
     const current = diagramRef.current;
     if (!current) return;
     await runMutation(`/api/diagrams/${encodeURIComponent(current.id)}/layout`, "POST", {
       algorithm: "dagre",
       direction: "TB",
+      ...(scopeIds && scopeIds.length > 0 ? { scope: { node_ids: scopeIds } } : {}),
       expected_rev: current.rev,
     });
   }
@@ -608,7 +610,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     editCancelRef.current = false;
     setLabelDraft(node.label);
     setEditingNodeId(node.id);
-    setSelectedNodeId(node.id);
+    setSelectedNodeIds([node.id]);
     setSelectedEdgeId(null);
   }
 
@@ -642,7 +644,19 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       handleConnectClick(node.id);
       return;
     }
-    setSelectedNodeId(node.id);
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      event.preventDefault();
+      setSelectedNodeIds((previous) =>
+        previous.includes(node.id)
+          ? previous.filter((id) => id !== node.id)
+          : [...previous, node.id],
+      );
+      setSelectedEdgeId(null);
+      setEditingNodeId(null);
+      setError(null);
+      return;
+    }
+    setSelectedNodeIds([node.id]);
     setSelectedEdgeId(null);
     setEditingNodeId(null);
     setError(null);
@@ -696,7 +710,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    setSelectedNodeId(node.id);
+    setSelectedNodeIds([node.id]);
     setSelectedEdgeId(null);
     const start = clientToDiagram(event.clientX, event.clientY);
     if (!start) return;
@@ -748,7 +762,15 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       if (isConnectable(node)) handleConnectClick(node.id);
       return;
     }
-    setSelectedNodeId(node.id);
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      setSelectedNodeIds((previous) =>
+        previous.includes(node.id)
+          ? previous.filter((id) => id !== node.id)
+          : [...previous, node.id],
+      );
+    } else {
+      setSelectedNodeIds([node.id]);
+    }
     setSelectedEdgeId(null);
   }
 
@@ -757,21 +779,21 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     event.stopPropagation();
     if (connectMode) return;
     setSelectedEdgeId(edge.id);
-    setSelectedNodeId(null);
+    setSelectedNodeIds([]);
     setEdgeLabelDraft(edge.label);
   }
 
   function onSvgPointerDown(event: ReactPointerEvent<SVGSVGElement>): void {
     if (event.button !== 0) return;
     event.stopPropagation();
-    setSelectedNodeId(null);
+    setSelectedNodeIds([]);
     setSelectedEdgeId(null);
     setConnectSource(null);
   }
 
   const deleteSelectedRef = useRef<() => Promise<void>>(async () => {});
   deleteSelectedRef.current = async () => {
-    if (selectedNodeId) await deleteElements([selectedNodeId]);
+    if (selectedNodeIds.length > 0) await deleteElements(selectedNodeIds);
     else if (selectedEdgeId) await deleteElements([selectedEdgeId]);
   };
 
@@ -781,25 +803,25 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
       const target = event.target as HTMLElement | null;
       if (target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
       if (event.key === "Delete" || event.key === "Backspace") {
-        if (!selectedNodeId && !selectedEdgeId) return;
+        if (selectedNodeIds.length === 0 && !selectedEdgeId) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         void deleteSelectedRef.current();
         return;
       }
       if (event.key === "Escape" && gifPickerTargetRef.current) return;
-      if (event.key === "Escape" && (connectMode || selectedNodeId || selectedEdgeId)) {
+      if (event.key === "Escape" && (connectMode || selectedNodeIds.length > 0 || selectedEdgeId)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         setConnectMode(false);
         setConnectSource(null);
-        setSelectedNodeId(null);
+        setSelectedNodeIds([]);
         setSelectedEdgeId(null);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [selectedNodeId, selectedEdgeId, connectMode]);
+  }, [selectedNodeIds, selectedEdgeId, connectMode]);
 
   const graph = diagram?.graph;
   const nodeById = useMemo(() => {
@@ -808,7 +830,9 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
     return map;
   }, [graph]);
   const selectedEdge = graph?.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
+  const selectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0] : null;
   const selectedNode = selectedNodeId ? (nodeById.get(selectedNodeId) ?? null) : null;
+  const selectedNodeSet = new Set(selectedNodeIds);
 
   if (!diagram || !graph) {
     return (
@@ -1051,7 +1075,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
   }
 
   function renderNode(node: DiagramNode) {
-    const selected = selectedNodeId === node.id;
+    const selected = selectedNodeSet.has(node.id);
     const source = connectSource === node.id;
     const label = node.label || node.id;
     const nodeFill = styleColor(node.style?.fill);
@@ -1309,7 +1333,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             {label}
           </text>
         ) : null}
-        {selected && !connectMode ? (
+        {selected && selectedNodeIds.length === 1 && !connectMode ? (
           // biome-ignore lint/a11y/useSemanticElements: the SVG resize handle uses the graphics button role
           <g
             role="button"
@@ -1439,6 +1463,20 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
         <button
           type="button"
           className="diagramTool"
+          aria-label="Tidy selection"
+          title={
+            selectedNodeIds.length > 0
+              ? `Lay out the ${selectedNodeIds.length} selected node${selectedNodeIds.length === 1 ? "" : "s"}`
+              : "Select nodes first (Shift or Cmd-click to select several)"
+          }
+          disabled={selectedNodeIds.length === 0}
+          onClick={() => void runTidy(selectedNodeIds)}
+        >
+          Tidy selection
+        </button>
+        <button
+          type="button"
+          className="diagramTool"
           aria-label="Mermaid"
           aria-pressed={mermaidOpen}
           onClick={() => setMermaidOpen((open) => !open)}
@@ -1474,14 +1512,16 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
             <option value="mono">Mono</option>
           </select>
         </label>
-        {selectedNodeId ? (
+        {selectedNodeIds.length > 0 ? (
           <button
             type="button"
             className="diagramTool diagramDanger"
-            aria-label="Delete node"
-            onClick={() => void deleteElements([selectedNodeId])}
+            aria-label={selectedNodeIds.length === 1 ? "Delete node" : "Delete selected nodes"}
+            onClick={() => void deleteElements(selectedNodeIds)}
           >
-            Delete node
+            {selectedNodeIds.length === 1
+              ? "Delete node"
+              : `Delete ${selectedNodeIds.length} nodes`}
           </button>
         ) : null}
       </div>
@@ -1629,7 +1669,7 @@ export function DiagramEditor({ card }: DiagramEditorProps) {
                     event.preventDefault();
                     event.stopPropagation();
                     setSelectedEdgeId(edge.id);
-                    setSelectedNodeId(null);
+                    setSelectedNodeIds([]);
                     setEdgeLabelDraft(edge.label);
                   }}
                 >
