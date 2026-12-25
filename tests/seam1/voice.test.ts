@@ -371,7 +371,7 @@ test("rejects invalid voice uploads and voice Cards with structured errors", asy
   if (!cardId) throw new Error("Expected a voice card");
   const badPatch = await ws.api<ApiErrorBody>(open, `/api/cards/${cardId}`, {
     method: "PATCH",
-    body: { patch: { body: { asset_id: "not-a-hash" } } },
+    body: { patch: { body: { asset_id: "not-a-hash" } }, expected_rev: 1 },
   });
   expect(badPatch.status).toBe(400);
   expect(badPatch.body.error.code).toBe("invalid");

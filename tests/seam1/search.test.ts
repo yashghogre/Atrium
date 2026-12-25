@@ -201,7 +201,7 @@ test("search stays complete across Board rename, Card create, edit, delete and t
   const renamed = await ws.api<{ board: BoardDto }>(
     open,
     `/api/boards/${encodeURIComponent(launch.id)}`,
-    { method: "PATCH", body: { title: "Renamed roadmap" } },
+    { method: "PATCH", body: { title: "Renamed roadmap", expected_rev: launch.rev } },
   );
   expect(renamed.status).toBe(200);
 

@@ -16,6 +16,7 @@ import {
   updateCards,
 } from "@atrium/core";
 import type { DaemonContext } from "./http";
+import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import { prepareCardCreateInputs } from "./mediaInput";
 
 function json(data: unknown, status = 200): Response {
@@ -64,7 +65,7 @@ export function findStoreForBoard(ctx: DaemonContext, boardId: string): GardenSt
   return null;
 }
 
-function findGardenForBoard(
+export function findGardenForBoard(
   ctx: DaemonContext,
   boardId: string,
 ): { store: GardenStore; garden: GardenRecord } | null {
@@ -78,6 +79,17 @@ function findGardenForBoard(
 function findStoreForCard(ctx: DaemonContext, cardId: string): GardenStore | null {
   for (const store of registeredStores(ctx)) {
     if (getCard(store.database, cardId)) return store;
+  }
+  return null;
+}
+
+export function findGardenForCard(
+  ctx: DaemonContext,
+  cardId: string,
+): { store: GardenStore; garden: GardenRecord } | null {
+  for (const garden of listGardens()) {
+    const store = storeForGarden(ctx, garden);
+    if (store && getCard(store.database, cardId)) return { store, garden };
   }
   return null;
 }
@@ -127,8 +139,14 @@ export async function handleCardRoute(
           match.garden.path,
           body.cards,
         );
-        const cards = createCards(match.store.database, boardId, prepared);
-        return json({ cards }, 201);
+        const result = createCards(
+          match.store.database,
+          boardId,
+          prepared,
+          actorFromRequest(request),
+        );
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+        return json({ cards: result.cards, change_rev: result.change.rev }, 201);
       }
       return jsonError(405, "method_not_allowed", "Method not allowed.");
     }
@@ -139,9 +157,16 @@ export async function handleCardRoute(
         return jsonError(405, "method_not_allowed", "Only PATCH is supported.");
       const boardId = decodePart(cameraMatch[1] as string);
       const body = await readJsonObject(request);
-      const store = findStoreForBoard(ctx, boardId);
-      if (!store) throw new CardError("not_found", `Board ${boardId} was not found.`);
-      const result = updateBoardCamera(store.database, boardId, body.camera, body.expected_rev);
+      const match = findGardenForBoard(ctx, boardId);
+      if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
+      const result = updateBoardCamera(
+        match.store.database,
+        boardId,
+        body.camera,
+        body.expected_rev,
+        actorFromRequest(request),
+      );
+      broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
       return json({ camera: result.camera, rev: result.rev });
     }
 
@@ -154,13 +179,14 @@ export async function handleCardRoute(
         Array.isArray(rawUpdates) && rawUpdates[0] && typeof rawUpdates[0] === "object"
           ? (rawUpdates[0] as { id?: unknown }).id
           : undefined;
-      const store =
-        (typeof firstId === "string" ? findStoreForCard(ctx, firstId) : null) ??
-        registeredStores(ctx)[0] ??
-        null;
+      const match = typeof firstId === "string" ? findGardenForCard(ctx, firstId) : null;
+      const store = match?.store ?? registeredStores(ctx)[0] ?? null;
       if (!store) throw new CardError("not_found", "No Garden is registered.");
-      const cards = updateCards(store.database, rawUpdates);
-      return json({ cards });
+      const result = updateCards(store.database, rawUpdates, actorFromRequest(request));
+      if (match) {
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      }
+      return json({ cards: result.cards, change_rev: result.change.rev });
     }
 
     const cardMatch = /^\/api\/cards\/([^/]+)$/.exec(pathname);
@@ -179,26 +205,39 @@ export async function handleCardRoute(
       }
       if (method === "PATCH") {
         const body = await readJsonObject(request);
-        const store = findStoreForCard(ctx, cardId);
-        if (!store) throw new CardError("not_found", `Card ${cardId} was not found.`);
-        const cards = updateCards(store.database, [
-          { id: cardId, patch: body.patch, expected_rev: body.expected_rev },
-        ]);
-        return json({ card: cards[0] as CardDto, cards });
+        const match = findGardenForCard(ctx, cardId);
+        if (!match) throw new CardError("not_found", `Card ${cardId} was not found.`);
+        const result = updateCards(
+          match.store.database,
+          [{ id: cardId, patch: body.patch, expected_rev: body.expected_rev }],
+          actorFromRequest(request),
+        );
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+        return json({
+          card: result.cards[0] as CardDto,
+          cards: result.cards,
+          change_rev: result.change.rev,
+        });
       }
       if (method === "DELETE") {
         const rawExpected = url.searchParams.get("expected_rev");
-        let expectedRev: number | undefined;
-        if (rawExpected !== null) {
-          if (!/^\d+$/.test(rawExpected)) {
-            throw new CardError("invalid", "expected_rev must be a positive integer.");
-          }
-          expectedRev = Number(rawExpected);
+        if (rawExpected === null || rawExpected === "") {
+          throw new CardError("invalid", "expected_rev is required.");
         }
-        const store = findStoreForCard(ctx, cardId);
-        if (!store) throw new CardError("not_found", `Card ${cardId} was not found.`);
-        deleteCard(store.database, cardId, expectedRev);
-        return json({ ok: true, id: cardId });
+        if (!/^\d+$/.test(rawExpected)) {
+          throw new CardError("invalid", "expected_rev must be a positive integer.");
+        }
+        const expectedRev = Number(rawExpected);
+        const match = findGardenForCard(ctx, cardId);
+        if (!match) throw new CardError("not_found", `Card ${cardId} was not found.`);
+        const result = deleteCard(
+          match.store.database,
+          cardId,
+          expectedRev,
+          actorFromRequest(request),
+        );
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+        return json({ ok: true, id: cardId, change_rev: result.change.rev });
       }
       return jsonError(405, "method_not_allowed", "Method not allowed.");
     }

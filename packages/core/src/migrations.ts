@@ -207,6 +207,15 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 4,
+    name: "change_actor_kind_and_revert_marker",
+    sql: `
+      ALTER TABLE changes ADD COLUMN actor_kind TEXT NOT NULL DEFAULT 'person';
+      ALTER TABLE changes ADD COLUMN reverted_by_rev INTEGER;
+      CREATE INDEX changes_board_idx ON changes(board_id, rev);
+    `,
+  },
 ];
 
 /** Apply pending migrations in order. Each migration runs in its own immediate transaction. */

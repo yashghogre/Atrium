@@ -108,13 +108,19 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ cards: CardDto[] }>(
+        const payload = await deps.request<{ cards: CardDto[]; change_rev: number }>(
           runtime,
           "POST",
           `/api/boards/${encodeURIComponent(board_id)}/cards`,
           { cards: nodes },
         );
-        return { ok: true, ids: payload.cards.map((card) => card.id), cards: payload.cards };
+        return {
+          ok: true,
+          ids: payload.cards.map((card) => card.id),
+          cards: payload.cards,
+          rev: payload.change_rev,
+          change_rev: payload.change_rev,
+        };
       }),
   );
 
@@ -123,13 +129,15 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        'Update one or more Cards. Each update takes { id, patch: { body?, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev? }. Text Cards replace `body` with { text }; Portal Cards use { text?, target_board_id? }; Chart Cards replace `body` with the full inline data { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] } using the same strict validation as create_nodes. Media Card bodies (image, gif, voice, video, file/pdf) may change text (caption), filename or asset_id. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects stale revisions and invalid values.',
+        'Update one or more Cards. Each update takes { id, patch: { body?, x?, y?, w?, h?, rot?, style?, parent_id?, status?, tags?, source_paths?, verified_commit? }, expected_rev } where expected_rev is required and must match the loaded Card revision. Text Cards replace `body` with { text }; Portal Cards use { text?, target_board_id? }; Chart Cards replace `body` with the full inline data { chartType: "bar" | "line" | "pie", columns: [labelColumn, valueColumn], rows: [{ label, value }] } using the same strict validation as create_nodes. Media Card bodies (image, gif, voice, video, file/pdf) may change text (caption), filename or asset_id. parent_id sets or clears Frame membership; moving a Frame moves its member Cards. Set status to null to clear it, tags or source_paths to [] to clear them, or verified_commit to null to clear the commit; changing a source path clears its old verified commit unless a new one is given. Rejects missing, stale or invalid revisions and invalid values with structured errors.',
       inputSchema: {
         garden_id: z
           .string()
           .optional()
           .describe("Garden id to write instead of the Garden for the current project folder."),
-        nodes: z.unknown().describe("Array of updates: { id, patch, expected_rev? }."),
+        nodes: z
+          .unknown()
+          .describe("Array of updates: { id, patch, expected_rev } with expected_rev required."),
       },
       annotations: { readOnlyHint: false },
     },
@@ -137,10 +145,19 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
       runTool(async () => {
         deps.resolveGarden(garden_id);
         const runtime = await deps.connectDaemon();
-        const payload = await deps.request<{ cards: CardDto[] }>(runtime, "PATCH", "/api/cards", {
-          updates: nodes,
-        });
-        return { ok: true, ids: payload.cards.map((card) => card.id), cards: payload.cards };
+        const payload = await deps.request<{ cards: CardDto[]; change_rev: number }>(
+          runtime,
+          "PATCH",
+          "/api/cards",
+          { updates: nodes },
+        );
+        return {
+          ok: true,
+          ids: payload.cards.map((card) => card.id),
+          cards: payload.cards,
+          rev: payload.change_rev,
+          change_rev: payload.change_rev,
+        };
       }),
   );
 }

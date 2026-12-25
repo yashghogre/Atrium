@@ -345,6 +345,7 @@ test("copies the tracker template into Frame status columns and keeps derived co
   expect(missingParent.body.error?.code).toBe("not_found");
   const nestedFrame = await patchCard(open, todoFrame.id, {
     patch: { parent_id: doneFrame.id },
+    expected_rev: 1,
   });
   expect(nestedFrame.status).toBe(400);
   expect(nestedFrame.body.error?.code).toBe("invalid");

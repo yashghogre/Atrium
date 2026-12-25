@@ -429,7 +429,7 @@ test("creates, updates, rejects stale and invalid writes, and deletes text cards
   for (const patch of [{}, { body: { text: 42 } }, { rot: "sideways" }]) {
     const invalid = await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}`, {
       method: "PATCH",
-      body: { patch },
+      body: { patch, expected_rev: 2 },
     });
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe("invalid");
@@ -447,7 +447,7 @@ test("creates, updates, rejects stale and invalid writes, and deletes text cards
     (
       await ws.api<ApiErrorBody>(open, "/api/cards/not-a-card", {
         method: "PATCH",
-        body: { patch: { x: 1 } },
+        body: { patch: { x: 1 }, expected_rev: 1 },
       })
     ).status,
   ).toBe(404);
@@ -464,7 +464,8 @@ test("creates, updates, rejects stale and invalid writes, and deletes text cards
     { method: "DELETE" },
   );
   expect(deleted.status).toBe(200);
-  expect(deleted.body).toEqual({ ok: true, id: sticky.id });
+  expect(deleted.body).toMatchObject({ ok: true, id: sticky.id });
+  expect(typeof (deleted.body as { change_rev?: number }).change_rev).toBe("number");
   expect((await ws.api<ApiErrorBody>(open, `/api/cards/${sticky.id}`)).status).toBe(404);
   const remaining = await ws.api<CardsResponse>(open, `/api/boards/${map.id}/cards`);
   expect(remaining.body.cards.map((card) => card.id)).toEqual([heading.id]);
@@ -503,7 +504,7 @@ test("supports all nine text card kinds and persists each board camera across re
 
   const cameraUpdate = await ws.api<CameraResponse>(open, `/api/boards/${map.id}/camera`, {
     method: "PATCH",
-    body: { camera: { x: 120, y: -45, z: 1.5 } },
+    body: { camera: { x: 120, y: -45, z: 1.5 }, expected_rev: 1 },
   });
   expect(cameraUpdate.status).toBe(200);
   expect(cameraUpdate.body.camera).toEqual({ x: 120, y: -45, z: 1.5 });
@@ -531,7 +532,7 @@ test("supports all nine text card kinds and persists each board camera across re
   ]) {
     const invalid = await ws.api<ApiErrorBody>(open, `/api/boards/${map.id}/camera`, {
       method: "PATCH",
-      body: { camera },
+      body: { camera, expected_rev: 3 },
     });
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe("invalid");
@@ -540,14 +541,14 @@ test("supports all nine text card kinds and persists each board camera across re
     (
       await ws.api<ApiErrorBody>(open, "/api/boards/not-a-board/camera", {
         method: "PATCH",
-        body: { camera: { x: 0, y: 0, z: 1 } },
+        body: { camera: { x: 0, y: 0, z: 1 }, expected_rev: 1 },
       })
     ).status,
   ).toBe(404);
 
   const inboxCamera = await ws.api<CameraResponse>(open, `/api/boards/${inbox.id}/camera`, {
     method: "PATCH",
-    body: { camera: { x: 5, y: 6, z: 1.2 } },
+    body: { camera: { x: 5, y: 6, z: 1.2 }, expected_rev: 1 },
   });
   expect(inboxCamera.status).toBe(200);
 

@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   BoardError,
+  type ChangeEventData,
   createBoard,
   type GardenRecord,
   type GardenStore,
@@ -15,8 +16,10 @@ import {
   updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
+import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import { handleAssetRoute } from "./httpAssets";
 import { handleCardRoute } from "./httpCards";
+import { handleChangeRoute } from "./httpChanges";
 import { handleEdgeRoute } from "./httpEdges";
 import { handleGifRoute } from "./httpGifs";
 import { handleSearchRoute } from "./httpSearch";
@@ -181,18 +184,28 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
     }
     if (method === "GET") {
-      return json({ garden, boards: listBoards(store, garden.id) });
+      const events: ChangeEventData[] = [];
+      const boards = listBoards(store, garden.id, events);
+      for (const data of events) {
+        broadcastChange(ctx, garden.id, originFromRequest(request), data);
+      }
+      return json({ garden, boards });
     }
     if (method === "POST") {
       try {
         const body = await readJsonObject(request);
-        const detail = createBoard(store, garden.id, body);
+        const events: ChangeEventData[] = [];
+        const result = createBoard(store, garden.id, body, actorFromRequest(request), events);
+        const origin = originFromRequest(request);
+        for (const data of events) broadcastChange(ctx, garden.id, origin, data);
+        broadcastChange(ctx, garden.id, origin, result.event);
         return json(
           {
-            board: detail.board,
-            cards: detail.cards,
-            edges: detail.edges,
-            camera: detail.camera,
+            board: result.detail.board,
+            cards: result.detail.cards,
+            edges: result.detail.edges,
+            camera: result.detail.camera,
+            change_rev: result.change.rev,
           },
           201,
         );
@@ -210,7 +223,10 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
       for (const garden of listGardens()) {
         const store = getStore(ctx, garden);
         if (!store) continue;
-        const detail = getBoard(store, garden.id, boardId);
+        const events: ChangeEventData[] = [];
+        const detail = getBoard(store, garden.id, boardId, { events });
+        const origin = originFromRequest(request);
+        for (const data of events) broadcastChange(ctx, garden.id, origin, data);
         if (detail) {
           return json({
             garden,
@@ -231,13 +247,23 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
         if (error instanceof BoardError) return boardError(error);
         throw error;
       }
+      const actor = actorFromRequest(request);
+      const origin = originFromRequest(request);
       for (const garden of listGardens()) {
         const store = getStore(ctx, garden);
         if (!store) continue;
+        const events: ChangeEventData[] = [];
         try {
-          const result = updateBoard(store, garden.id, boardId, body);
-          return json({ board: result.board, summary: result.summary });
+          const result = updateBoard(store, garden.id, boardId, body, actor, events);
+          for (const data of events) broadcastChange(ctx, garden.id, origin, data);
+          if (result.event) broadcastChange(ctx, garden.id, origin, result.event);
+          return json({
+            board: result.board,
+            summary: result.summary,
+            change_rev: result.change?.rev ?? null,
+          });
         } catch (error) {
+          for (const data of events) broadcastChange(ctx, garden.id, origin, data);
           if (error instanceof BoardError && error.code === "not_found") continue;
           if (error instanceof BoardError) return boardError(error);
           throw error;
@@ -249,6 +275,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   }
   const searchResponse = await handleSearchRoute(ctx, request, url);
   if (searchResponse) return searchResponse;
+  const changeResponse = await handleChangeRoute(ctx, request, url);
+  if (changeResponse) return changeResponse;
   const cardResponse = await handleCardRoute(ctx, request, url);
   if (cardResponse) return cardResponse;
   const assetResponse = await handleAssetRoute(ctx, request, url);

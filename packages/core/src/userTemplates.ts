@@ -303,7 +303,9 @@ export function writeUserTemplateSnapshot(
   boardId: string,
   snapshot: UserTemplateSnapshot,
   stamp: string,
-): void {
+): { cards: string[]; edges: string[] } {
+  const cardIds: string[] = [];
+  const edgeIds: string[] = [];
   const idMap = new Map<string, string>();
   for (const card of snapshot.cards) idMap.set(card.id, randomUUID());
 
@@ -315,6 +317,7 @@ export function writeUserTemplateSnapshot(
   );
   for (const card of snapshot.cards) {
     assertMediaAsset(db, card);
+    cardIds.push(idMap.get(card.id) as string);
     insertNode.run(
       idMap.get(card.id) as string,
       boardId,
@@ -350,15 +353,9 @@ export function writeUserTemplateSnapshot(
     const fromId = idMap.get(edge.from_id);
     const toId = idMap.get(edge.to_id);
     if (!fromId || !toId || fromId === toId) continue;
-    insertEdge.run(
-      randomUUID(),
-      boardId,
-      fromId,
-      toId,
-      edge.label,
-      edge.style_json,
-      edge.meta_json,
-    );
+    const edgeId = randomUUID();
+    edgeIds.push(edgeId);
+    insertEdge.run(edgeId, boardId, fromId, toId, edge.label, edge.style_json, edge.meta_json);
   }
 
   const insertDiagram = db.query(
@@ -379,4 +376,5 @@ export function writeUserTemplateSnapshot(
       diagram.theme_json,
     );
   }
+  return { cards: cardIds, edges: edgeIds };
 }

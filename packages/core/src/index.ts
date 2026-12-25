@@ -7,6 +7,7 @@ export * from "./clock";
 export * from "./edges";
 export * from "./gifPack";
 export * from "./gifs";
+export * from "./history";
 export * from "./migrations";
 export * from "./paths";
 export * from "./registry";

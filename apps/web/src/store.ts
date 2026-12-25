@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  ApiError,
   type AssetMeta,
   apiGet,
   apiRequest,
@@ -10,10 +11,12 @@ import {
   type CardBody,
   type CardKind,
   type CardPatch,
+  type ChangeEvent,
   DEFAULT_CAMERA,
   type Edge,
   type Garden,
   type GifCacheResponse,
+  getClientOrigin,
   type SettingsState,
   type TemplateSummary,
   uploadAsset,
@@ -92,11 +95,13 @@ interface AtriumState {
     cardId: string,
     patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "rot">>,
   ) => void;
-  saveCardPatch: (cardId: string, patch: CardPatch) => Promise<boolean>;
-  saveCardText: (cardId: string, text: string) => Promise<boolean>;
+  saveCardPatch: (cardId: string, patch: CardPatch, expectedRev?: number) => Promise<boolean>;
+  saveCardText: (cardId: string, text: string, expectedRev: number) => Promise<boolean>;
   deleteCard: (cardId: string) => Promise<boolean>;
   setCamera: (camera: Camera) => void;
   saveCamera: (boardId: string, camera: Camera) => Promise<void>;
+  handleChangeEvent: (event: ChangeEvent) => void;
+  undoLastChange: () => Promise<boolean>;
 }
 
 function readTokenFromLocation(): { token: string | null; gardenId: string | null } {
@@ -194,6 +199,45 @@ export const useAtrium = create<AtriumState>((set, get) => {
     return created ? null : (get().cardError ?? "Couldn't add the GIF card.");
   }
 
+  /**
+   * Send one card patch with its expected revision. Text edits pass quietStale so a
+   * stale revision leaves the draft and confirmation banner to the open editor.
+   */
+  async function saveCard(
+    cardId: string,
+    patch: CardPatch,
+    expectedRev: number | undefined,
+    quietStale: boolean,
+  ): Promise<boolean> {
+    const { token, cards } = get();
+    const card = cards.find((item) => item.id === cardId);
+    if (!token || !card) return false;
+    try {
+      const payload = await apiRequest<{ card: Card; cards?: Card[] }>(
+        token,
+        `/api/cards/${encodeURIComponent(cardId)}`,
+        {
+          method: "PATCH",
+          body: { patch, expected_rev: expectedRev ?? card.rev },
+        },
+      );
+      const changed = payload.cards ?? [payload.card];
+      set((state) => ({
+        cards: state.cards.map((item) => changed.find((update) => update.id === item.id) ?? item),
+      }));
+      set({ cardError: null });
+      return true;
+    } catch (error) {
+      if (quietStale && error instanceof ApiError && error.code === "stale_rev") {
+        await resyncActiveBoard();
+        return false;
+      }
+      reportCardError(`Couldn't save the card: ${errorMessage(error)}`);
+      await resyncActiveBoard();
+      return false;
+    }
+  }
+
   async function resyncActiveBoard(): Promise<void> {
     const { token, activeBoard } = get();
     if (!token || !activeBoard) return;
@@ -210,6 +254,126 @@ export const useAtrium = create<AtriumState>((set, get) => {
     } catch {
       // Keep the current error message; the next board load will resync.
     }
+  }
+
+  let pendingRemoteCards = false;
+  let remoteRefreshRunning = false;
+  let remoteRefreshQueued = false;
+  let cameraSaveChain: Promise<void> = Promise.resolve();
+
+  function setBoardRev(boardId: string, rev: number): void {
+    if (!Number.isFinite(rev)) return;
+    set((state) => ({
+      boards: state.boards.map((board) => (board.id === boardId ? { ...board, rev } : board)),
+      activeBoard:
+        state.activeBoard?.id === boardId ? { ...state.activeBoard, rev } : state.activeBoard,
+    }));
+  }
+
+  async function refreshFromRemote(refreshCards: boolean): Promise<void> {
+    const { token, gardenId } = get();
+    if (!token || !gardenId) return;
+    let boards: Board[];
+    try {
+      boards = await fetchBoards(token, gardenId);
+    } catch {
+      return;
+    }
+    if (get().token !== token || get().gardenId !== gardenId) return;
+    const currentActive = get().activeBoard;
+    if (!currentActive) {
+      set({ boards });
+      return;
+    }
+    const activeStillExists = boards.some((board) => board.id === currentActive.id);
+    if (!activeStillExists) {
+      const fallback = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
+      if (!fallback) {
+        set({
+          boards,
+          activeBoard: null,
+          cards: [],
+          edges: [],
+          camera: DEFAULT_CAMERA,
+          selectedCardId: null,
+        });
+        return;
+      }
+      try {
+        const detail = await apiGet<BoardDetailResponse>(
+          token,
+          `/api/boards/${encodeURIComponent(fallback.id)}`,
+        );
+        if (get().gardenId !== gardenId) return;
+        set((state) => ({
+          boards,
+          activeBoard: detail.board,
+          cards: detail.cards ?? [],
+          edges: detail.edges ?? [],
+          camera: detail.camera ?? DEFAULT_CAMERA,
+          selectedCardId:
+            state.selectedCardId &&
+            (detail.cards ?? []).some((card) => card.id === state.selectedCardId)
+              ? state.selectedCardId
+              : null,
+          cardError: null,
+        }));
+      } catch {
+        set({ boards });
+      }
+      return;
+    }
+    const activeSummary = boards.find((board) => board.id === currentActive.id) ?? currentActive;
+    set((state) => ({
+      boards,
+      activeBoard:
+        state.activeBoard?.id === activeSummary.id
+          ? { ...state.activeBoard, ...activeSummary }
+          : state.activeBoard,
+    }));
+    if (!refreshCards) return;
+    try {
+      const detail = await apiGet<BoardDetailResponse>(
+        token,
+        `/api/boards/${encodeURIComponent(currentActive.id)}`,
+      );
+      if (get().gardenId !== gardenId || get().activeBoard?.id !== currentActive.id) return;
+      set((state) => {
+        const cards = detail.cards ?? [];
+        return {
+          activeBoard: detail.board,
+          cards,
+          edges: detail.edges ?? [],
+          selectedCardId:
+            state.selectedCardId && cards.some((card) => card.id === state.selectedCardId)
+              ? state.selectedCardId
+              : null,
+        };
+      });
+    } catch {
+      // The Board may have been removed between the list and detail reads.
+    }
+  }
+
+  function scheduleRemoteRefresh(refreshCards: boolean): void {
+    pendingRemoteCards = pendingRemoteCards || refreshCards;
+    if (remoteRefreshRunning) {
+      remoteRefreshQueued = true;
+      return;
+    }
+    remoteRefreshRunning = true;
+    void (async () => {
+      try {
+        do {
+          remoteRefreshQueued = false;
+          const cards = pendingRemoteCards;
+          pendingRemoteCards = false;
+          await refreshFromRemote(cards);
+        } while (remoteRefreshQueued);
+      } finally {
+        remoteRefreshRunning = false;
+      }
+    })();
   }
 
   async function loadGarden(token: string, gardenId: string): Promise<void> {
@@ -411,11 +575,15 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const token = get().token;
       const gardenId = get().gardenId;
       if (!token || !gardenId) return;
+      const board =
+        get().boards.find((item) => item.id === boardId) ??
+        (get().activeBoard?.id === boardId ? get().activeBoard : null);
+      if (!board) return;
       try {
         const updated = await apiRequest<{ board: Board }>(
           token,
           `/api/boards/${encodeURIComponent(boardId)}`,
-          { method: "PATCH", body: patch },
+          { method: "PATCH", body: { ...patch, expected_rev: board.rev } },
         );
         const boards = await fetchBoards(token, gardenId);
         set((state) => ({
@@ -425,6 +593,9 @@ export const useAtrium = create<AtriumState>((set, get) => {
         }));
       } catch (error) {
         set({ actionError: errorMessage(error) });
+        if (error instanceof ApiError && error.code === "stale_rev") {
+          scheduleRemoteRefresh(false);
+        }
       }
     },
 
@@ -618,31 +789,12 @@ export const useAtrium = create<AtriumState>((set, get) => {
       }));
     },
 
-    saveCardPatch: async (cardId, patch) => {
-      const { token, cards } = get();
-      const card = cards.find((item) => item.id === cardId);
-      if (!token || !card) return false;
-      try {
-        const payload = await apiRequest<{ card: Card; cards?: Card[] }>(
-          token,
-          `/api/cards/${encodeURIComponent(cardId)}`,
-          { method: "PATCH", body: { patch, expected_rev: card.rev } },
-        );
-        const changed = payload.cards ?? [payload.card];
-        set((state) => ({
-          cards: state.cards.map((item) => changed.find((update) => update.id === item.id) ?? item),
-        }));
-        set({ cardError: null });
-        return true;
-      } catch (error) {
-        reportCardError(`Couldn't save the card: ${errorMessage(error)}`);
-        await resyncActiveBoard();
-        return false;
-      }
+    saveCardPatch: async (cardId, patch, expectedRev) => {
+      return saveCard(cardId, patch, expectedRev, false);
     },
 
-    saveCardText: async (cardId, text) => {
-      return get().saveCardPatch(cardId, { body: { text } });
+    saveCardText: async (cardId, text, expectedRev) => {
+      return saveCard(cardId, { body: { text } }, expectedRev, true);
     },
 
     deleteCard: async (cardId) => {
@@ -677,16 +829,81 @@ export const useAtrium = create<AtriumState>((set, get) => {
     saveCamera: async (boardId, camera) => {
       const token = get().token;
       if (!token) return;
-      try {
-        await apiRequest<{ camera: Camera; rev: number }>(
-          token,
-          `/api/boards/${encodeURIComponent(boardId)}/camera`,
-          { method: "PATCH", body: { camera } },
-        );
-      } catch (error) {
-        if (get().activeBoard?.id === boardId) {
-          reportCardError(`Couldn't save the board camera: ${errorMessage(error)}`);
+      const run = async () => {
+        const board =
+          get().boards.find((item) => item.id === boardId) ??
+          (get().activeBoard?.id === boardId ? get().activeBoard : null);
+        if (!board) return;
+        try {
+          const payload = await apiRequest<{ camera: Camera; rev: number }>(
+            token,
+            `/api/boards/${encodeURIComponent(boardId)}/camera`,
+            { method: "PATCH", body: { camera, expected_rev: board.rev } },
+          );
+          setBoardRev(boardId, payload.rev);
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "stale_rev") {
+            try {
+              const detail = await apiGet<BoardDetailResponse>(
+                token,
+                `/api/boards/${encodeURIComponent(boardId)}`,
+              );
+              setBoardRev(boardId, detail.board.rev);
+              const retry = await apiRequest<{ camera: Camera; rev: number }>(
+                token,
+                `/api/boards/${encodeURIComponent(boardId)}/camera`,
+                { method: "PATCH", body: { camera, expected_rev: detail.board.rev } },
+              );
+              setBoardRev(boardId, retry.rev);
+              return;
+            } catch {
+              // Report the original failure below.
+            }
+          }
+          if (get().activeBoard?.id === boardId) {
+            reportCardError(`Couldn't save the board camera: ${errorMessage(error)}`);
+          }
         }
+      };
+      const next = cameraSaveChain.then(run, run);
+      cameraSaveChain = next.catch(() => {});
+      await next;
+    },
+
+    handleChangeEvent: (event) => {
+      const state = get();
+      if (!state.token || event.garden_id !== state.gardenId) return;
+      if (event.origin && event.origin === getClientOrigin()) return;
+      if (event.op === "board.camera" || event.op === "board.touch") {
+        if (typeof event.board_rev === "number" && event.board_id) {
+          setBoardRev(event.board_id, event.board_rev);
+        }
+        if (event.op === "board.touch") scheduleRemoteRefresh(false);
+        return;
+      }
+      const affectsCards =
+        event.op.startsWith("cards.") ||
+        event.op.startsWith("edges.") ||
+        event.op === "revert" ||
+        event.op === "undo";
+      scheduleRemoteRefresh(affectsCards);
+    },
+
+    undoLastChange: async () => {
+      const { token, gardenId } = get();
+      if (!token || !gardenId) return false;
+      try {
+        await apiRequest<{ ok: boolean; rev: number; reverted_rev: number }>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/undo`,
+          { method: "POST" },
+        );
+        set({ actionError: null, cardError: null });
+        await refreshFromRemote(true);
+        return true;
+      } catch (error) {
+        set({ actionError: errorMessage(error) });
+        return false;
       }
     },
   };

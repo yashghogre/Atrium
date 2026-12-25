@@ -229,17 +229,17 @@ test("reorders boards within a space, moves them between Brain and Work, and per
   ).body.board;
   expect([a.sort_order, b.sort_order, c.sort_order]).toEqual([0, 1, 2]);
 
-  const movedUp = await patchBoard(open, b.id, { order: 0 });
+  const movedUp = await patchBoard(open, b.id, { order: 0, expected_rev: 1 });
   expect(movedUp.status).toBe(200);
   expect(movedUp.body.board).toMatchObject({ sort_order: 0, rev: 2 });
   expect(movedUp.body.summary).toContain("Reordered");
   expect(titlesIn(await listBoards(open, garden.id), "work")).toEqual(["B", "A", "C"]);
 
-  const movedMiddle = await patchBoard(open, c.id, { order: 1 });
+  const movedMiddle = await patchBoard(open, c.id, { order: 1, expected_rev: 1 });
   expect(movedMiddle.status).toBe(200);
   expect(titlesIn(await listBoards(open, garden.id), "work")).toEqual(["B", "C", "A"]);
 
-  const toBrain = await patchBoard(open, c.id, { space: "brain" });
+  const toBrain = await patchBoard(open, c.id, { space: "brain", expected_rev: 2 });
   expect(toBrain.status).toBe(200);
   expect(toBrain.body.board).toMatchObject({ space: "brain", sort_order: 0, rev: 3 });
   expect(titlesIn(await listBoards(open, garden.id), "work")).toEqual(["B", "A"]);
@@ -249,7 +249,7 @@ test("reorders boards within a space, moves them between Brain and Work, and per
   expect(d.sort_order).toBe(1);
   expect(titlesIn(await listBoards(open, garden.id), "brain")).toEqual(["C", "D"]);
 
-  const toBrainFirst = await patchBoard(open, a.id, { space: "brain", order: 0 });
+  const toBrainFirst = await patchBoard(open, a.id, { space: "brain", order: 0, expected_rev: 1 });
   expect(toBrainFirst.status).toBe(200);
   expect(toBrainFirst.body.board).toMatchObject({ space: "brain", sort_order: 0, rev: 2 });
   let boards = await listBoards(open, garden.id);
@@ -292,7 +292,7 @@ test("archives boards whole to Archive, clears temporary, and refuses fixed boar
   ).body.board;
   expect(plan.card_count).toBe(5);
 
-  const archived = await patchBoard(open, plan.id, { archive: true });
+  const archived = await patchBoard(open, plan.id, { archive: true, expected_rev: 1 });
   expect(archived.status).toBe(200);
   expect(archived.body.board).toMatchObject({
     id: plan.id,
@@ -319,7 +319,7 @@ test("archives boards whole to Archive, clears temporary, and refuses fixed boar
     await createBoard(open, garden.id, { template: "plan", space: "work", temporary: true })
   ).body.board;
   expect(temp.temporary).toBe(true);
-  const archivedTemp = await patchBoard(open, temp.id, { archive: true });
+  const archivedTemp = await patchBoard(open, temp.id, { archive: true, expected_rev: 1 });
   expect(archivedTemp.status).toBe(200);
   expect(archivedTemp.body.board).toMatchObject({
     space: "archive",
@@ -331,7 +331,7 @@ test("archives boards whole to Archive, clears temporary, and refuses fixed boar
   const second = (
     await createBoard(open, garden.id, { template: "research", space: "work", title: "Second" })
   ).body.board;
-  await patchBoard(open, second.id, { archive: true });
+  await patchBoard(open, second.id, { archive: true, expected_rev: 1 });
   boards = await listBoards(open, garden.id);
   expect(titlesIn(boards, "archive")).toEqual(["Ship plan", "Untitled plan", "Second"]);
   expect(
@@ -400,14 +400,14 @@ test("temporary boards count 7 days, refresh on open or edit, Keep clears the fl
   expect(titlesIn(boards, "work")).toEqual(["Temp", "Kept", "Normal"]);
 
   // Editing P refreshes its window to day 13.
-  const edited = await patchBoard(at, p.id, { title: "Temp edited" });
+  const edited = await patchBoard(at, p.id, { title: "Temp edited", expected_rev: 2 });
   expect(edited.status).toBe(200);
   expect(edited.body.board.temp_until).toBe(new Date(T0 + 13 * DAY).toISOString());
   expect(edited.body.board.rev).toBe(3);
   expect(edited.body.summary).toContain("refreshed");
 
   // Keep clears R's flag so it stays in Work forever.
-  const kept = await patchBoard(at, r.id, { keep: true });
+  const kept = await patchBoard(at, r.id, { keep: true, expected_rev: 1 });
   expect(kept.status).toBe(200);
   expect(kept.body.board).toMatchObject({ temporary: false, temp_until: null, rev: 2 });
 
@@ -468,7 +468,10 @@ test("rejects invalid board moves, archives, temporary combinations and malforme
   const archived = (
     await createBoard(open, garden.id, { template: "plan", space: "work", title: "Old" })
   ).body.board;
-  await patchBoard(open, archived.id, { archive: true });
+  const archivedBoard = (
+    await patchBoard(open, archived.id, { archive: true, expected_rev: archived.rev })
+  ).body.board;
+  expect(archivedBoard.status).toBe("archived");
 
   const invalidUpdates: Array<[string, string, Record<string, unknown>]> = [
     [map.id, "archive the Map board", { archive: true }],
@@ -496,7 +499,8 @@ test("rejects invalid board moves, archives, temporary combinations and malforme
     [archived.id, "keep an archived board", { keep: true }],
   ];
   for (const [boardId, label, patch] of invalidUpdates) {
-    const response = await patchBoard(open, boardId, patch);
+    const expected_rev = boardId === archived.id ? archivedBoard.rev : 1;
+    const response = await patchBoard(open, boardId, { ...patch, expected_rev });
     expect(response.status, `${label}: status`).toBe(400);
     expect(response.body.error?.code, `${label}: code`).toBe("invalid");
     expect(response.body.error?.message?.length, `${label}: message`).toBeGreaterThan(0);
@@ -530,7 +534,7 @@ test("rejects invalid board moves, archives, temporary combinations and malforme
 
   const missing = await ws.api<ErrorPayload>(open, "/api/boards/not-a-board", {
     method: "PATCH",
-    body: { title: "Nope" },
+    body: { title: "Nope", expected_rev: 1 },
   });
   expect(missing.status).toBe(404);
   expect(missing.body.error?.code).toBe("not_found");

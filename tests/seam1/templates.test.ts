@@ -116,7 +116,7 @@ async function withDb<T>(dbPath: string, fn: (db: Database) => T): Promise<T> {
 }
 
 async function createBoard(open: OpenResult, gardenId: string, body: Record<string, unknown>) {
-  return ws.api<{ board: BoardDto; cards: CardDto[] } & ErrorBody>(
+  return ws.api<{ board: BoardDto; cards: CardDto[]; change_rev?: number } & ErrorBody>(
     open,
     `/api/gardens/${gardenId}/boards`,
     { method: "POST", body },
@@ -527,12 +527,16 @@ test("keeps saved templates isolated from later Board edits and persists them ac
   // Later edits to the source Board must not change the snapshot.
   const editedSource = await ws.api<{ card: CardDto }>(open, `/api/cards/${sticky.id}`, {
     method: "PATCH",
-    body: { patch: { body: { text: "Changed source" } } },
+    body: { patch: { body: { text: "Changed source" } }, expected_rev: sticky.rev },
   });
   expect(editedSource.status).toBe(200);
-  const deletedNote = await ws.api<{ ok: boolean }>(open, `/api/cards/${noteCard.id}`, {
-    method: "DELETE",
-  });
+  const deletedNote = await ws.api<{ ok: boolean }>(
+    open,
+    `/api/cards/${noteCard.id}?expected_rev=${noteCard.rev}`,
+    {
+      method: "DELETE",
+    },
+  );
   expect(deletedNote.status).toBe(200);
   const added = await createCards(open, sourceId, [
     { kind: "sticky", body: { text: "Added later" } },
@@ -548,6 +552,19 @@ test("keeps saved templates isolated from later Board edits and persists them ac
     temporary: false,
     card_count: 2,
   });
+  expect(typeof byName.body.change_rev).toBe("number");
+  const logged = await ws.api<{
+    changes: Array<{
+      op: string;
+      board_id: string | null;
+      patch: { items: Array<{ type: string; id: string }> };
+    }>;
+  }>(open, `/api/gardens/${garden.id}/changes`);
+  const createChange = logged.body.changes.find(
+    (change) => change.op === "board.create" && change.board_id === byName.body.board.id,
+  );
+  expect(createChange?.patch.items.filter((item) => item.type === "card")).toHaveLength(2);
+  expect(createChange?.patch.items.filter((item) => item.type === "edge")).toHaveLength(1);
   const firstCopy = await readBoardDetail(open, byName.body.board.id);
   expect(firstCopy.cards.map((card) => card.body.text).sort()).toEqual([
     "Original note",
@@ -576,7 +593,7 @@ test("keeps saved templates isolated from later Board edits and persists them ac
   // Later edits to a created Board must not change the Template either.
   const copiedEdit = await ws.api<{ card: CardDto }>(open, `/api/cards/${firstSticky.id}`, {
     method: "PATCH",
-    body: { patch: { body: { text: "Copy edited" } } },
+    body: { patch: { body: { text: "Copy edited" } }, expected_rev: firstSticky.rev },
   });
   expect(copiedEdit.status).toBe(200);
 

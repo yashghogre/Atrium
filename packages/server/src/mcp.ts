@@ -11,6 +11,7 @@ import { z } from "zod";
 import { registerCardTools } from "./mcpCards";
 import { registerEdgeTools } from "./mcpEdges";
 import { registerGifTools } from "./mcpGifs";
+import { registerHistoryTools } from "./mcpHistory";
 import { registerMediaTools } from "./mcpMedia";
 import { registerSearchTools } from "./mcpSearch";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
@@ -56,8 +57,12 @@ async function apiRequest<T>(
   method: string,
   apiPath: string,
   body?: unknown,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
-  const headers: Record<string, string> = { authorization: `Bearer ${runtime.token}` };
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${runtime.token}`,
+    ...extraHeaders,
+  };
   if (body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(`http://127.0.0.1:${runtime.port}${apiPath}`, {
     method,
@@ -114,6 +119,27 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   const server = new McpServer({ name: "atrium", version: "0.1.0" });
   let keepalive: WebSocket | null = null;
 
+  /** Agent label from ATRIUM_AGENT_LABEL override, then the MCP handshake client name, then "Agent". */
+  function agentLabel(): string {
+    const override = process.env.ATRIUM_AGENT_LABEL?.trim();
+    if (override) return override.slice(0, 120);
+    const name = server.server.getClientVersion()?.name?.trim();
+    return name ? name.slice(0, 120) : "Agent";
+  }
+
+  /** Every daemon call from MCP carries the trusted agent actor headers for the change log. */
+  function request<T>(
+    runtime: DaemonRuntime,
+    method: string,
+    apiPath: string,
+    body?: unknown,
+  ): Promise<T> {
+    return apiRequest<T>(runtime, method, apiPath, body, {
+      "x-atrium-actor-kind": "agent",
+      "x-atrium-actor": encodeURIComponent(agentLabel()),
+    });
+  }
+
   /** Ensure the daemon is up and hold one WebSocket so it counts this MCP session as active. */
   async function connectDaemon(): Promise<DaemonRuntime> {
     const runtime = await ensureDaemon(options.spawnSpec);
@@ -161,6 +187,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     board: boardOutput,
     ids: z.array(z.string()),
     rev: z.number().int(),
+    change_rev: z.number().int().nullable().optional(),
     summary: z.string(),
   };
 
@@ -186,7 +213,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       try {
         const garden = resolveGardenForCall(garden_id);
         const runtime = await connectDaemon();
-        const payload = await apiRequest<{ garden: GardenRecord; boards: BoardSummary[] }>(
+        const payload = await request<{ garden: GardenRecord; boards: BoardSummary[] }>(
           runtime,
           "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
@@ -259,7 +286,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       try {
         const garden = resolveGardenForCall(garden_id);
         const runtime = await connectDaemon();
-        const payload = await apiRequest<{ board: BoardSummary }>(
+        const payload = await request<{ board: BoardSummary; change_rev: number | null }>(
           runtime,
           "POST",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
@@ -271,6 +298,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
           board,
           ids: [board.id],
           rev: board.rev,
+          change_rev: payload.change_rev ?? null,
           summary: `Created ${board.type} board "${board.title}" in ${spaceLabel(board.space)}.`,
         };
         return {
@@ -288,7 +316,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     {
       title: "Update board",
       description:
-        "Update a Board: rename, move or reorder between Brain and Work, archive it to Archive, set or clear the Temporary flag, or Keep a temporary Board. Pass expected_rev to fail with stale_rev when the Board changed.",
+        "Update a Board: rename, move or reorder between Brain and Work, archive it to Archive, set or clear the Temporary flag, or Keep a temporary Board. expected_rev is required and must match the loaded Board revision; mismatches fail with stale_rev.",
       inputSchema: {
         board_id: z.string().describe("Board id to update."),
         patch: z
@@ -314,7 +342,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
           .number()
           .int()
           .optional()
-          .describe("Expected Board revision; mismatches fail with stale_rev."),
+          .describe("Required expected Board revision; mismatches fail with stale_rev."),
       },
       outputSchema: writeOutput,
       annotations: {
@@ -326,19 +354,25 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     },
     async ({ board_id, patch, expected_rev }) => {
       try {
+        if (expected_rev === undefined) {
+          throw new ToolError("invalid", "expected_rev is required.");
+        }
         const runtime = await connectDaemon();
-        const payload = await apiRequest<{ board: BoardSummary; summary: string }>(
-          runtime,
-          "PATCH",
-          `/api/boards/${encodeURIComponent(board_id)}`,
-          { ...patch, expected_rev },
-        );
+        const payload = await request<{
+          board: BoardSummary;
+          summary: string;
+          change_rev: number | null;
+        }>(runtime, "PATCH", `/api/boards/${encodeURIComponent(board_id)}`, {
+          ...patch,
+          expected_rev,
+        });
         const board = boardView(payload.board);
         const result = {
           ok: true,
           board,
           ids: [board.id],
           rev: board.rev,
+          change_rev: payload.change_rev ?? null,
           summary: payload.summary,
         };
         return {
@@ -354,13 +388,14 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   const cardToolDeps = {
     resolveGarden: resolveGardenForCall,
     connectDaemon,
-    request: apiRequest,
+    request,
   };
   registerCardTools(server, cardToolDeps);
   registerMediaTools(server, cardToolDeps);
   registerEdgeTools(server, cardToolDeps);
   registerGifTools(server, cardToolDeps);
   registerSearchTools(server, cardToolDeps);
+  registerHistoryTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

@@ -2,6 +2,17 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { boardExists, CardError, type CardDto, getCard } from "./cards";
+import {
+  type Actor,
+  type ChangeEventData,
+  type ChangeRecord,
+  entityItem,
+  eventForChange,
+  PERSON_ACTOR,
+  recordChange,
+  type RowSnapshot,
+  snapshotEdge,
+} from "./history";
 
 export type EdgeLine = "solid" | "dashed";
 export type EdgeArrow = "forward" | "back" | "both" | "none";
@@ -59,7 +70,29 @@ const edgeCreateSchema = z
   .strict();
 
 const edgeCreateListSchema = z.array(edgeCreateSchema).min(1).max(100);
-const edgeIdsSchema = z.array(z.string().min(1)).min(1).max(100);
+const edgeDeleteListSchema = z
+  .array(
+    z
+      .object({
+        id: z.string().min(1),
+        expected_rev: z.number().int().min(1),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(100);
+
+export interface EdgeCreateResult {
+  edges: EdgeDto[];
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
+export interface EdgeDeleteResult {
+  ids: string[];
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
 
 function parseOrThrow<T>(schema: z.ZodType<T>, raw: unknown, label: string): T {
   const result = schema.safeParse(raw);
@@ -134,8 +167,14 @@ export function getEdge(db: Database, edgeId: string): EdgeDto | null {
 }
 
 /** Create labelled Card-to-Card edges on one Board. All endpoints must be Cards on that Board. */
-export function createEdges(db: Database, boardId: string, rawEdges: unknown): EdgeDto[] {
+export function createEdges(
+  db: Database,
+  boardId: string,
+  rawEdges: unknown,
+  actor: Actor = PERSON_ACTOR,
+): EdgeCreateResult {
   const inputs = parseOrThrow(edgeCreateListSchema, rawEdges, "edges");
+  const now = new Date().toISOString();
   return inTransaction(db, () => {
     if (!boardExists(db, boardId)) {
       throw new CardError("not_found", `Board ${boardId} was not found.`);
@@ -175,21 +214,75 @@ export function createEdges(db: Database, boardId: string, rawEdges: unknown): E
       ids.push(id);
     }
     const select = db.query<EdgeRow, [string]>(`SELECT ${EDGE_COLUMNS} FROM edges WHERE id = ?`);
-    return ids.map((id) => toEdgeDto(select.get(id) as EdgeRow));
+    const items = ids.flatMap((id) => {
+      const after = snapshotEdge(db, id);
+      const item = entityItem("edge", id, null, after);
+      return item ? [item] : [];
+    });
+    const change = recordChange(db, {
+      actor,
+      op: "edges.create",
+      board_id: boardId,
+      node_id: ids[0] ?? null,
+      patch: {
+        summary: `Created ${ids.length} edge${ids.length === 1 ? "" : "s"}.`,
+        items,
+        orders: [],
+      },
+      createdAt: now,
+    });
+    return {
+      edges: ids.map((id) => toEdgeDto(select.get(id) as EdgeRow)),
+      change,
+      event: eventForChange(change),
+    };
   });
 }
 
-/** Delete edges atomically; every id must exist or nothing is removed. */
-export function deleteEdges(db: Database, rawIds: unknown): string[] {
-  const ids = parseOrThrow(edgeIdsSchema, rawIds, "ids");
+/** Delete edges atomically; every id must exist at its expected revision or nothing is removed. */
+export function deleteEdges(
+  db: Database,
+  rawEdges: unknown,
+  actor: Actor = PERSON_ACTOR,
+): EdgeDeleteResult {
+  const inputs = parseOrThrow(edgeDeleteListSchema, rawEdges, "edges");
+  const now = new Date().toISOString();
   return inTransaction(db, () => {
-    const select = db.query<{ id: string }, [string]>("SELECT id FROM edges WHERE id = ?");
-    for (const id of ids) {
-      if (!select.get(id)) throw new CardError("not_found", `Edge ${id} was not found.`);
+    const select = db.query<EdgeRow, [string]>(`SELECT ${EDGE_COLUMNS} FROM edges WHERE id = ?`);
+    const snapshots: Array<{ id: string; boardId: string; before: RowSnapshot }> = [];
+    for (const input of inputs) {
+      const row = select.get(input.id);
+      if (!row) throw new CardError("not_found", `Edge ${input.id} was not found.`);
+      if (row.rev !== input.expected_rev) {
+        throw new CardError(
+          "stale_rev",
+          `Edge ${input.id} is at revision ${row.rev}; expected ${input.expected_rev}.`,
+        );
+      }
+      const before = snapshotEdge(db, input.id);
+      if (before) snapshots.push({ id: input.id, boardId: row.board_id, before });
     }
     const remove = db.query("DELETE FROM edges WHERE id = ?");
-    for (const id of ids) remove.run(id);
-    return ids;
+    for (const input of inputs) remove.run(input.id);
+    const items = snapshots.flatMap((entry) => {
+      const item = entityItem("edge", entry.id, entry.before, null);
+      return item ? [item] : [];
+    });
+    const ids = inputs.map((input) => input.id);
+    const boards = new Set(snapshots.map((entry) => entry.boardId));
+    const change = recordChange(db, {
+      actor,
+      op: "edges.delete",
+      board_id: boards.size === 1 ? ([...boards][0] as string) : null,
+      node_id: ids[0] ?? null,
+      patch: {
+        summary: `Deleted ${ids.length} edge${ids.length === 1 ? "" : "s"}.`,
+        items,
+        orders: [],
+      },
+      createdAt: now,
+    });
+    return { ids, change, event: eventForChange(change) };
   });
 }
 

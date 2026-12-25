@@ -114,7 +114,7 @@ async function seedTemplatedBoard(open: OpenResult, gardenId: string) {
   if (!frame || !sticky || !note) throw new Error("Expected seeded cards");
   const joined = await ws.api<{ card: CardDto } & ErrorPayload>(open, `/api/cards/${sticky.id}`, {
     method: "PATCH",
-    body: { patch: { parent_id: frame.id } },
+    body: { patch: { parent_id: frame.id }, expected_rev: sticky.rev },
   });
   expect(joined.status).toBe(200);
   const edge = await ws.api<{ edges: EdgeDto[] } & ErrorPayload>(
@@ -249,7 +249,13 @@ test("MCP create_board copies a user-saved Template by name and by id with new i
     session,
     "update_nodes",
     {
-      nodes: [{ id: copiedSticky.id, patch: { body: { text: "Copy edited" } } }],
+      nodes: [
+        {
+          id: copiedSticky.id,
+          patch: { body: { text: "Copy edited" } },
+          expected_rev: copiedSticky.rev,
+        },
+      ],
     },
   );
   expect(edited.isError).toBe(false);

@@ -16,6 +16,19 @@ import {
   chartDataSchema,
   DEFAULT_CHART_DATA,
 } from "./charts";
+import {
+  type Actor,
+  boardEvent,
+  type ChangeEventData,
+  type ChangeRecord,
+  eventForChange,
+  PERSON_ACTOR,
+  recordChange,
+  type RowSnapshot,
+  snapshotCard,
+  snapshotEdge,
+  updatedByFor,
+} from "./history";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -179,12 +192,36 @@ export interface CardPatch {
 export interface CardUpdate {
   id: string;
   patch: CardPatch;
-  expected_rev?: number;
+  expected_rev: number;
 }
 
 export interface DeletedCard {
   id: string;
   rev: number;
+}
+
+export interface CardCreateResult {
+  cards: CardDto[];
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
+export interface CardUpdateResult {
+  cards: CardDto[];
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
+export interface CardDeleteResult {
+  deleted: DeletedCard;
+  change: ChangeRecord;
+  event: ChangeEventData;
+}
+
+export interface CameraUpdateResult {
+  camera: Camera;
+  rev: number;
+  event: ChangeEventData;
 }
 
 const cardBodySchema = z
@@ -291,7 +328,7 @@ const cardUpdateListSchema = z
       .object({
         id: z.string().min(1),
         patch: cardPatchSchema,
-        expected_rev: z.number().int().min(1).optional(),
+        expected_rev: z.number().int().min(1),
       })
       .strict(),
   )
@@ -495,8 +532,8 @@ export function createCards(
   db: Database,
   boardId: string,
   rawCards: unknown,
-  actor = "you",
-): CardDto[] {
+  actor: Actor = PERSON_ACTOR,
+): CardCreateResult {
   const inputs = parseOrThrow(cardCreateListSchema, rawCards, "cards");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -568,17 +605,38 @@ export function createCards(
         verifiedCommit,
         input.status ?? null,
         JSON.stringify(input.tags ?? []),
-        actor,
+        updatedByFor(actor),
         now,
       );
       ids.push(id);
     }
     const select = db.query<CardRow, [string]>(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`);
-    return ids.map((id) => toCardDto(select.get(id) as CardRow));
+    const items = ids.flatMap((id) => {
+      const after = snapshotCard(db, id);
+      return after ? [{ type: "card" as const, id, before: null, after }] : [];
+    });
+    const change = recordChange(db, {
+      actor,
+      op: "cards.create",
+      board_id: boardId,
+      node_id: ids[0] ?? null,
+      patch: {
+        summary: `Created ${ids.length} card${ids.length === 1 ? "" : "s"}.`,
+        items,
+        orders: [],
+      },
+      createdAt: now,
+    });
+    const cards = ids.map((id) => toCardDto(select.get(id) as CardRow));
+    return { cards, change, event: eventForChange(change) };
   });
 }
 
-export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): CardDto[] {
+export function updateCards(
+  db: Database,
+  rawUpdates: unknown,
+  actor: Actor = PERSON_ACTOR,
+): CardUpdateResult {
   const updates = parseOrThrow(cardUpdateListSchema, rawUpdates, "updates");
   const now = new Date().toISOString();
   return inTransaction(db, () => {
@@ -602,15 +660,28 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
     const addId = (id: string) => {
       if (!resultIds.includes(id)) resultIds.push(id);
     };
+    const touched = new Map<string, { before: RowSnapshot | null; after: RowSnapshot | null }>();
+    const rememberBefore = (id: string) => {
+      const existing = touched.get(id);
+      if (existing) return;
+      touched.set(id, { before: snapshotCard(db, id), after: null });
+    };
+    const rememberAfter = (id: string) => {
+      const existing = touched.get(id) ?? { before: null, after: null };
+      touched.set(id, { ...existing, after: snapshotCard(db, id) });
+    };
+    let firstBoardId: string | null = null;
     for (const item of updates) {
       const row = select.get(item.id);
       if (!row) throw new CardError("not_found", `Card ${item.id} was not found.`);
-      if (item.expected_rev !== undefined && row.rev !== item.expected_rev) {
+      if (row.rev !== item.expected_rev) {
         throw new CardError(
           "stale_rev",
           `Card ${item.id} is at revision ${row.rev}; expected ${item.expected_rev}.`,
         );
       }
+      if (firstBoardId === null) firstBoardId = row.board_id;
+      rememberBefore(item.id);
       const existing = toCardDto(row);
       const nextParentId =
         item.patch.parent_id !== undefined ? item.patch.parent_id : existing.parent_id;
@@ -701,40 +772,131 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
         JSON.stringify(sourcePaths),
         verifiedCommit,
         row.rev + 1,
-        actor,
+        updatedByFor(actor),
         now,
         item.id,
       );
       addId(item.id);
+      rememberAfter(item.id);
       if (row.kind === "frame" && (x !== existing.x || y !== existing.y)) {
         const dx = x - existing.x;
         const dy = y - existing.y;
-        moveMember.run(dx, dy, actor, now, item.id);
-        for (const member of memberIdsQuery.all(item.id)) addId(member.id);
+        const memberIds = memberIdsQuery.all(item.id).map((member) => member.id);
+        for (const memberId of memberIds) rememberBefore(memberId);
+        moveMember.run(dx, dy, updatedByFor(actor), now, item.id);
+        for (const memberId of memberIds) {
+          addId(memberId);
+          rememberAfter(memberId);
+        }
       }
     }
-    return resultIds.map((id) => toCardDto(select.get(id) as CardRow));
+    const items = [...touched.entries()]
+      .map(([id, snapshots]) => ({
+        type: "card" as const,
+        id,
+        before: snapshots.before,
+        after: snapshots.after,
+      }))
+      .filter((item) => item.before !== null || item.after !== null);
+    const change = recordChange(db, {
+      actor,
+      op: "cards.update",
+      board_id: firstBoardId,
+      node_id: resultIds[0] ?? null,
+      patch: {
+        summary: `Updated ${resultIds.length} card${resultIds.length === 1 ? "" : "s"}.`,
+        items,
+        orders: [],
+      },
+      createdAt: now,
+    });
+    const cards = resultIds.map((id) => toCardDto(select.get(id) as CardRow));
+    return { cards, change, event: eventForChange(change) };
   });
 }
 
-export function deleteCard(db: Database, cardId: string, expectedRev?: number): DeletedCard {
-  const expected =
-    expectedRev === undefined
-      ? undefined
-      : parseOrThrow(expectedRevSchema, expectedRev, "expected_rev");
+export function deleteCard(
+  db: Database,
+  cardId: string,
+  rawExpectedRev: unknown,
+  actor: Actor = PERSON_ACTOR,
+): CardDeleteResult {
+  if (rawExpectedRev === undefined || rawExpectedRev === null || rawExpectedRev === "") {
+    throw new CardError("invalid", "expected_rev is required.");
+  }
+  const expected = parseOrThrow(expectedRevSchema, rawExpectedRev, "expected_rev");
+  const now = new Date().toISOString();
   return inTransaction(db, () => {
     const row = db
       .query<CardRow, [string]>(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`)
       .get(cardId);
     if (!row) throw new CardError("not_found", `Card ${cardId} was not found.`);
-    if (expected !== undefined && row.rev !== expected) {
+    if (row.rev !== expected) {
       throw new CardError(
         "stale_rev",
         `Card ${cardId} is at revision ${row.rev}; expected ${expected}.`,
       );
     }
+    const before = snapshotCard(db, cardId);
+    const items: Array<{
+      type: "card" | "edge";
+      id: string;
+      before: RowSnapshot | null;
+      after: RowSnapshot | null;
+    }> = [];
+    if (before) items.push({ type: "card", id: cardId, before, after: null });
+
+    const members = db
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM nodes WHERE parent_id = ? ORDER BY z ASC, id ASC",
+      )
+      .all(cardId);
+    const memberBefore = members.map((member) => ({
+      id: member.id,
+      before: snapshotCard(db, member.id),
+    }));
+    if (members.length > 0) {
+      db.query(
+        "UPDATE nodes SET parent_id = NULL, rev = rev + 1, updated_by = ?, updated_at = ? WHERE parent_id = ?",
+      ).run(updatedByFor(actor), now, cardId);
+    }
+    for (const member of memberBefore) {
+      const after = snapshotCard(db, member.id);
+      if (member.before || after) {
+        items.push({ type: "card", id: member.id, before: member.before, after });
+      }
+    }
+
+    const incidentEdges = db
+      .query<{ id: string }, [string, string]>(
+        "SELECT id FROM edges WHERE from_id = ? OR to_id = ? ORDER BY rowid ASC",
+      )
+      .all(cardId, cardId);
+    for (const edge of incidentEdges) {
+      const edgeBefore = snapshotEdge(db, edge.id);
+      if (edgeBefore) items.push({ type: "edge", id: edge.id, before: edgeBefore, after: null });
+    }
+    if (incidentEdges.length > 0) {
+      db.query("DELETE FROM edges WHERE from_id = ? OR to_id = ?").run(cardId, cardId);
+    }
     db.query("DELETE FROM nodes WHERE id = ?").run(cardId);
-    return { id: cardId, rev: row.rev };
+    const change = recordChange(db, {
+      actor,
+      op: "cards.delete",
+      board_id: row.board_id,
+      node_id: cardId,
+      patch: {
+        summary: `Deleted card ${cardId}.`,
+        items,
+        orders: [],
+      },
+      createdAt: now,
+    });
+    return {
+      deleted: { id: cardId, rev: row.rev },
+      change,
+      event: eventForChange(change),
+    };
   });
 }
 
@@ -743,18 +905,19 @@ export function updateBoardCamera(
   boardId: string,
   rawCamera: unknown,
   rawExpectedRev?: unknown,
-): { camera: Camera; rev: number } {
+  actor: Actor = PERSON_ACTOR,
+): CameraUpdateResult {
   const camera = parseOrThrow(cameraSchema, rawCamera, "camera");
-  const expectedRev =
-    rawExpectedRev === undefined
-      ? undefined
-      : parseOrThrow(expectedRevSchema, rawExpectedRev, "expected_rev");
+  if (rawExpectedRev === undefined || rawExpectedRev === null || rawExpectedRev === "") {
+    throw new CardError("invalid", "expected_rev is required.");
+  }
+  const expectedRev = parseOrThrow(expectedRevSchema, rawExpectedRev, "expected_rev");
   return inTransaction(db, () => {
     const board = db
       .query<{ rev: number }, [string]>("SELECT rev FROM boards WHERE id = ?")
       .get(boardId);
     if (!board) throw new CardError("not_found", `Board ${boardId} was not found.`);
-    if (expectedRev !== undefined && board.rev !== expectedRev) {
+    if (board.rev !== expectedRev) {
       throw new CardError(
         "stale_rev",
         `Board ${boardId} is at revision ${board.rev}; expected ${expectedRev}.`,
@@ -766,6 +929,10 @@ export function updateBoardCamera(
       nextRev,
       boardId,
     );
-    return { camera, rev: nextRev };
+    return {
+      camera,
+      rev: nextRev,
+      event: boardEvent("board.camera", boardId, nextRev, actor),
+    };
   });
 }

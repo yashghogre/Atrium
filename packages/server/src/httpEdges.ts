@@ -1,9 +1,10 @@
 import { CardError, createEdges, deleteEdges, type GardenStore, getEdge } from "@atrium/core";
+import { actorFromRequest, broadcastChange, originFromRequest } from "./events";
 import type { DaemonContext } from "./http";
 import {
   cardErrorResponse,
   decodePart,
-  findStoreForBoard,
+  findGardenForBoard,
   readJsonObject,
   registeredStores,
 } from "./httpCards";
@@ -42,10 +43,16 @@ export async function handleEdgeRoute(
         return jsonError(405, "method_not_allowed", "Only POST is supported.");
       }
       const body = await readJsonObject(request);
-      const store = findStoreForBoard(ctx, boardId);
-      if (!store) throw new CardError("not_found", `Board ${boardId} was not found.`);
-      const edges = createEdges(store.database, boardId, body.edges);
-      return json({ edges }, 201);
+      const match = findGardenForBoard(ctx, boardId);
+      if (!match) throw new CardError("not_found", `Board ${boardId} was not found.`);
+      const result = createEdges(
+        match.store.database,
+        boardId,
+        body.edges,
+        actorFromRequest(request),
+      );
+      broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      return json({ edges: result.edges, change_rev: result.change.rev }, 201);
     }
 
     if (pathname === "/api/edges") {
@@ -53,14 +60,29 @@ export async function handleEdgeRoute(
         return jsonError(405, "method_not_allowed", "Only DELETE is supported.");
       }
       const body = await readJsonObject(request);
-      const rawIds = body.ids;
+      const rawEdges = body.edges;
       const firstId =
-        Array.isArray(rawIds) && typeof rawIds[0] === "string" ? (rawIds[0] as string) : null;
-      const store =
-        (firstId ? findStoreForEdge(ctx, firstId) : null) ?? registeredStores(ctx)[0] ?? null;
+        Array.isArray(rawEdges) &&
+        rawEdges[0] &&
+        typeof rawEdges[0] === "object" &&
+        typeof (rawEdges[0] as { id?: unknown }).id === "string"
+          ? ((rawEdges[0] as { id: string }).id ?? null)
+          : null;
+      let match: { store: GardenStore; garden: { id: string } } | null = null;
+      if (firstId) {
+        const edgeStore = findStoreForEdge(ctx, firstId);
+        if (edgeStore) {
+          const edge = getEdge(edgeStore.database, firstId);
+          if (edge) match = findGardenForBoard(ctx, edge.board_id);
+        }
+      }
+      const store = match?.store ?? registeredStores(ctx)[0] ?? null;
       if (!store) throw new CardError("not_found", "No Garden is registered.");
-      const ids = deleteEdges(store.database, rawIds);
-      return json({ ok: true, ids });
+      const result = deleteEdges(store.database, rawEdges, actorFromRequest(request));
+      if (match) {
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      }
+      return json({ ok: true, ids: result.ids, change_rev: result.change.rev });
     }
 
     const edgeMatch = /^\/api\/edges\/([^/]+)$/.exec(pathname);
@@ -69,10 +91,26 @@ export async function handleEdgeRoute(
       if (method !== "DELETE") {
         return jsonError(405, "method_not_allowed", "Only DELETE is supported.");
       }
+      const rawExpected = url.searchParams.get("expected_rev");
+      if (rawExpected === null || rawExpected === "") {
+        throw new CardError("invalid", "expected_rev is required.");
+      }
+      if (!/^\d+$/.test(rawExpected)) {
+        throw new CardError("invalid", "expected_rev must be a positive integer.");
+      }
       const store = findStoreForEdge(ctx, edgeId);
       if (!store) throw new CardError("not_found", `Edge ${edgeId} was not found.`);
-      deleteEdges(store.database, [edgeId]);
-      return json({ ok: true, id: edgeId });
+      const edge = getEdge(store.database, edgeId);
+      const match = edge ? findGardenForBoard(ctx, edge.board_id) : null;
+      const result = deleteEdges(
+        store.database,
+        [{ id: edgeId, expected_rev: Number(rawExpected) }],
+        actorFromRequest(request),
+      );
+      if (match) {
+        broadcastChange(ctx, match.garden.id, originFromRequest(request), result.event);
+      }
+      return json({ ok: true, id: edgeId, change_rev: result.change.rev });
     }
 
     return null;
