@@ -1,4 +1,4 @@
-import type { CardDto, GardenRecord } from "@atrium/core";
+import { type AssetMetaDto, type CardDto, type GardenRecord, isMediaCardKind } from "@atrium/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DaemonRuntime } from "./runtime";
@@ -41,7 +41,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Get card",
       description:
-        "Read one Card by id: kind, text body, position, size, rotation, style, tags, status and revision. Uses the Garden for the current project folder unless garden_id is given.",
+        "Read one Card by id: kind, text body, position, size, rotation, style, tags, status and revision. Media Cards also include a `media` field with their Asset metadata (mime, size, dimensions, duration, filename). Uses the Garden for the current project folder unless garden_id is given.",
       inputSchema: {
         garden_id: z
           .string()
@@ -60,7 +60,20 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
           "GET",
           `/api/cards/${encodeURIComponent(id)}`,
         );
-        return payload.card;
+        const card = payload.card;
+        if (isMediaCardKind(card.kind) && card.body.asset_id) {
+          try {
+            const meta = await deps.request<{ asset: AssetMetaDto }>(
+              runtime,
+              "GET",
+              `/api/assets/${card.body.asset_id}/meta`,
+            );
+            return { ...card, media: meta.asset };
+          } catch {
+            return { ...card, media: null };
+          }
+        }
+        return card;
       }),
   );
 
@@ -69,7 +82,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Create cards",
       description:
-        "Create one or more text Cards on a Board. Each node takes { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }. Kinds: sticky, note, question, decision, source, link, heading, code, table.",
+        "Create one or more Cards on a Board. Text kinds take { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }: sticky, note, question, decision, source, link, heading, code, table. Media kinds (image, gif, video, file/pdf) take { kind, asset_id?, file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style? } or body { asset_id, text?, filename? }. Relative file_path resolves against the Garden folder; the file is read, stored once by SHA-256 and linked as an Asset.",
       inputSchema: {
         garden_id: z
           .string()
@@ -79,7 +92,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
         nodes: z
           .unknown()
           .describe(
-            "Array of Cards to create: { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }.",
+            "Array of Cards to create. Text: { kind, body?: { text }, x?, y?, w?, h?, rot?, style? }. Media: { kind: image|gif|video|file/pdf, asset_id? or file_path?, caption?, filename?, x?, y?, w?, h?, rot?, style? }.",
           ),
       },
       annotations: { readOnlyHint: false },
@@ -103,7 +116,7 @@ export function registerCardTools(server: McpServer, deps: CardToolDeps): void {
     {
       title: "Update cards",
       description:
-        "Update one or more Cards. Each update takes { id, patch: { body?: { text }, x?, y?, w?, h?, rot?, style? }, expected_rev? }. Rejects stale revisions.",
+        "Update one or more Cards. Each update takes { id, patch: { body?: { text, asset_id?, filename? }, x?, y?, w?, h?, rot?, style? }, expected_rev? }. Media Card bodies may change text (caption), filename or asset_id. Rejects stale revisions.",
       inputSchema: {
         garden_id: z
           .string()

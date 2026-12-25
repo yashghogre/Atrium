@@ -80,7 +80,7 @@ function expectMapAndInbox(
   }
 }
 
-test("atrium mcp exposes board management and text card tools with read/write annotations", async () => {
+test("atrium mcp exposes board, card and media tools with read/write annotations", async () => {
   const garden = ws.initGarden("alpha");
   session = await connectMcp(ws, { cwd: garden.dir });
   const tools = await session.client.listTools();
@@ -91,6 +91,7 @@ test("atrium mcp exposes board management and text card tools with read/write an
     "get_node",
     "create_nodes",
     "update_nodes",
+    "get_media",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -130,6 +131,11 @@ test("atrium mcp exposes board management and text card tools with read/write an
   expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("board_id");
   expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("nodes");
   expect(byName.get("update_nodes")?.inputSchema.required ?? []).toContain("nodes");
+  expect(byName.get("get_media")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("get_media")?.inputSchema.required ?? []).toContain("asset_id");
+  expect(
+    Object.keys((byName.get("get_media")?.inputSchema.properties ?? {}) as Record<string, unknown>),
+  ).toEqual(["garden_id", "asset_id"]);
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {

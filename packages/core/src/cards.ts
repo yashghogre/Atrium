@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { ASSET_ID_RE, readAssetMeta } from "./assets";
 import type { CardRow } from "./types";
 
 export const TEXT_CARD_KINDS = [
@@ -16,7 +17,17 @@ export const TEXT_CARD_KINDS = [
 ] as const;
 export type TextCardKind = (typeof TEXT_CARD_KINDS)[number];
 
-export const CARD_DIMENSIONS: Record<TextCardKind, { w: number; h: number }> = {
+export const MEDIA_CARD_KINDS = ["image", "gif", "video", "file/pdf"] as const;
+export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
+
+export const CARD_KINDS = [...TEXT_CARD_KINDS, ...MEDIA_CARD_KINDS] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
+
+export function isMediaCardKind(kind: string): kind is MediaCardKind {
+  return (MEDIA_CARD_KINDS as readonly string[]).includes(kind);
+}
+
+export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   sticky: { w: 240, h: 170 },
   note: { w: 270, h: 180 },
   question: { w: 260, h: 160 },
@@ -26,10 +37,18 @@ export const CARD_DIMENSIONS: Record<TextCardKind, { w: number; h: number }> = {
   heading: { w: 340, h: 90 },
   code: { w: 340, h: 200 },
   table: { w: 360, h: 200 },
+  image: { w: 320, h: 240 },
+  gif: { w: 320, h: 240 },
+  video: { w: 360, h: 240 },
+  "file/pdf": { w: 300, h: 180 },
 };
 
 export interface CardBody {
   text: string;
+  /** SHA-256 Asset id for media Cards. */
+  asset_id?: string;
+  /** Original file name for media Cards. */
+  filename?: string;
 }
 
 export type CardStyle = Record<string, unknown>;
@@ -37,7 +56,7 @@ export type CardStyle = Record<string, unknown>;
 export interface CardDto {
   id: string;
   board_id: string;
-  kind: TextCardKind;
+  kind: CardKind;
   x: number;
   y: number;
   w: number;
@@ -76,7 +95,7 @@ export class CardError extends Error {
 }
 
 export interface CardCreateInput {
-  kind: TextCardKind;
+  kind: CardKind;
   body?: CardBody;
   x?: number;
   y?: number;
@@ -107,36 +126,64 @@ export interface DeletedCard {
   rev: number;
 }
 
-const cardBodySchema = z
+const textBodySchema = z
   .object({
     text: z.string().max(100_000),
   })
   .strict();
 
-const styleSchema = z.record(z.string(), z.unknown());
-
-const cardCreateSchema = z
+const mediaBodyCreateSchema = z
   .object({
-    kind: z.enum(TEXT_CARD_KINDS),
-    body: cardBodySchema.optional(),
-    x: z.number().finite().optional(),
-    y: z.number().finite().optional(),
-    w: z.number().finite().min(60).max(2000).optional(),
-    h: z.number().finite().min(40).max(2000).optional(),
-    rot: z.number().finite().optional(),
-    style: styleSchema.optional(),
+    asset_id: z.string().regex(ASSET_ID_RE),
+    text: z.string().max(10_000).optional(),
+    filename: z.string().min(1).max(255).optional(),
   })
   .strict();
 
+const mediaBodyPatchSchema = z
+  .object({
+    asset_id: z.string().regex(ASSET_ID_RE).optional(),
+    text: z.string().max(10_000).optional(),
+    filename: z.string().min(1).max(255).optional(),
+  })
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, {
+    message: "At least one body field is required.",
+  });
+
+const styleSchema = z.record(z.string(), z.unknown());
+
+const geometryFields = {
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+  w: z.number().finite().min(60).max(2000).optional(),
+  h: z.number().finite().min(40).max(2000).optional(),
+  rot: z.number().finite().optional(),
+  style: styleSchema.optional(),
+};
+
+const textCardCreateSchema = z
+  .object({
+    kind: z.enum(TEXT_CARD_KINDS),
+    body: textBodySchema.optional(),
+    ...geometryFields,
+  })
+  .strict();
+
+const mediaCardCreateSchema = z
+  .object({
+    kind: z.enum(MEDIA_CARD_KINDS),
+    body: mediaBodyCreateSchema,
+    ...geometryFields,
+  })
+  .strict();
+
+const cardCreateSchema = z.union([textCardCreateSchema, mediaCardCreateSchema]);
+
 const cardPatchSchema = z
   .object({
-    body: cardBodySchema.optional(),
-    x: z.number().finite().optional(),
-    y: z.number().finite().optional(),
-    w: z.number().finite().min(60).max(2000).optional(),
-    h: z.number().finite().min(40).max(2000).optional(),
-    rot: z.number().finite().optional(),
-    style: styleSchema.optional(),
+    body: z.union([textBodySchema, mediaBodyPatchSchema]).optional(),
+    ...geometryFields,
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -223,10 +270,16 @@ const NODE_COLUMNS = `id, board_id, kind, x, y, w, h, rot, z, parent_id, body_js
 /** Map one stored node row to the public Card DTO shared by HTTP and MCP. */
 export function toCardDto(row: CardRow): CardDto {
   const body = parseJsonObject(row.body_json);
+  const kind = row.kind as CardKind;
+  const cardBody: CardBody = { text: typeof body.text === "string" ? body.text : "" };
+  if (isMediaCardKind(kind)) {
+    if (typeof body.asset_id === "string") cardBody.asset_id = body.asset_id;
+    if (typeof body.filename === "string") cardBody.filename = body.filename;
+  }
   return {
     id: row.id,
     board_id: row.board_id,
-    kind: row.kind as TextCardKind,
+    kind,
     x: row.x,
     y: row.y,
     w: row.w,
@@ -234,7 +287,7 @@ export function toCardDto(row: CardRow): CardDto {
     rot: row.rot,
     z: row.z,
     parent_id: row.parent_id,
-    body: { text: typeof body.text === "string" ? body.text : "" },
+    body: cardBody,
     style: parseJsonObject(row.style_json),
     rev: row.rev,
     source_paths: parseStringArray(row.source_paths_json),
@@ -310,6 +363,22 @@ export function createCards(
       const id = randomUUID();
       const dimensions = CARD_DIMENSIONS[input.kind];
       nextZ += 1;
+      let bodyJson: string;
+      if (isMediaCardKind(input.kind)) {
+        const body = input.body as { asset_id: string; text?: string; filename?: string };
+        if (!readAssetMeta(db, body.asset_id)) {
+          throw new CardError("not_found", `Asset ${body.asset_id} was not found.`);
+        }
+        bodyJson = JSON.stringify({
+          asset_id: body.asset_id,
+          text: body.text ?? "",
+          ...(body.filename ? { filename: body.filename } : {}),
+        });
+      } else {
+        bodyJson = JSON.stringify({
+          text: (input.body as { text?: string } | undefined)?.text ?? "",
+        });
+      }
       insert.run(
         id,
         boardId,
@@ -320,7 +389,7 @@ export function createCards(
         input.h ?? dimensions.h,
         input.rot ?? 0,
         nextZ,
-        JSON.stringify({ text: input.body?.text ?? "" }),
+        bodyJson,
         JSON.stringify(input.style ?? {}),
         actor,
         now,
@@ -354,7 +423,30 @@ export function updateCards(db: Database, rawUpdates: unknown, actor = "you"): C
         );
       }
       const existing = toCardDto(row);
-      const body = item.patch.body ? { text: item.patch.body.text } : existing.body;
+      let body: CardBody;
+      if (item.patch.body !== undefined) {
+        if (isMediaCardKind(existing.kind)) {
+          const patchBody = parseOrThrow(mediaBodyPatchSchema, item.patch.body, "body");
+          const assetId = patchBody.asset_id ?? existing.body.asset_id;
+          if (!assetId) {
+            throw new CardError("invalid", `Media Card ${existing.id} has no Asset reference.`);
+          }
+          if (patchBody.asset_id !== undefined && !readAssetMeta(db, patchBody.asset_id)) {
+            throw new CardError("not_found", `Asset ${patchBody.asset_id} was not found.`);
+          }
+          const filename = patchBody.filename ?? existing.body.filename;
+          body = {
+            text: patchBody.text ?? existing.body.text,
+            asset_id: assetId,
+            ...(filename !== undefined ? { filename } : {}),
+          };
+        } else {
+          const patchBody = parseOrThrow(textBodySchema, item.patch.body, "body");
+          body = { text: patchBody.text };
+        }
+      } else {
+        body = existing.body;
+      }
       const style = item.patch.style ? { ...existing.style, ...item.patch.style } : existing.style;
       update.run(
         JSON.stringify(body),

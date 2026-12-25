@@ -1,4 +1,24 @@
-import type { CardKind } from "./api";
+import type { CardKind, MediaCardKind } from "./api";
+
+export const MEDIA_CARD_KINDS: readonly MediaCardKind[] = ["image", "gif", "video", "file/pdf"];
+
+export function isMediaKind(kind: CardKind): kind is MediaCardKind {
+  return (MEDIA_CARD_KINDS as readonly string[]).includes(kind);
+}
+
+/** Pick a media Card kind from a browser File's MIME type or extension. */
+export function mediaKindForFile(file: { type: string; name: string }): MediaCardKind {
+  const mime = file.type.toLowerCase();
+  const name = file.name.toLowerCase();
+  if (mime === "image/gif" || (!mime && name.endsWith(".gif"))) return "gif";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (!mime) {
+    if (/\.(png|jpe?g|webp|avif|bmp)$/.test(name)) return "image";
+    if (/\.(mp4|m4v|webm|mov|ogv)$/.test(name)) return "video";
+  }
+  return "file/pdf";
+}
 
 export interface CardKindMeta {
   kind: CardKind;
@@ -104,8 +124,53 @@ export const CARD_KINDS: CardKindMeta[] = [
   },
 ];
 
+/** Media kinds are inserted by uploading a file, not from the text-card menu. */
+export const MEDIA_KIND_META: CardKindMeta[] = [
+  {
+    kind: "image",
+    label: "Image",
+    hint: "Upload an image",
+    defaultW: 320,
+    defaultH: 240,
+    defaultText: "",
+    minW: 120,
+    minH: 100,
+  },
+  {
+    kind: "gif",
+    label: "GIF",
+    hint: "Upload a GIF",
+    defaultW: 320,
+    defaultH: 240,
+    defaultText: "",
+    minW: 120,
+    minH: 100,
+  },
+  {
+    kind: "video",
+    label: "Video",
+    hint: "Upload a video",
+    defaultW: 360,
+    defaultH: 240,
+    defaultText: "",
+    minW: 160,
+    minH: 120,
+  },
+  {
+    kind: "file/pdf",
+    label: "PDF/file",
+    hint: "Upload a PDF or other file",
+    defaultW: 300,
+    defaultH: 180,
+    defaultText: "",
+    minW: 180,
+    minH: 110,
+  },
+];
+
 const FALLBACK_META = CARD_KINDS[0] as CardKindMeta;
+const ALL_KIND_META = [...CARD_KINDS, ...MEDIA_KIND_META];
 
 export function kindMeta(kind: CardKind): CardKindMeta {
-  return CARD_KINDS.find((meta) => meta.kind === kind) ?? FALLBACK_META;
+  return ALL_KIND_META.find((meta) => meta.kind === kind) ?? FALLBACK_META;
 }
