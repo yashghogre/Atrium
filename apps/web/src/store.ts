@@ -1,20 +1,42 @@
 import { create } from "zustand";
-import { apiGet, type Board, type Garden } from "./api";
+import {
+  apiGet,
+  apiRequest,
+  type Board,
+  type Card,
+  type Garden,
+  type TemplateSummary,
+} from "./api";
 
 const TOKEN_KEY = "atrium.token";
+
+export interface BoardPatch {
+  title?: string;
+  space?: "brain" | "work";
+  order?: number;
+  archive?: boolean;
+  temporary?: boolean;
+  keep?: boolean;
+}
 
 interface AtriumState {
   token: string | null;
   gardens: Garden[];
+  templates: TemplateSummary[];
   gardenId: string | null;
   boards: Board[];
   activeBoard: Board | null;
+  cards: Card[];
   loading: boolean;
   ready: boolean;
   error: string | null;
+  actionError: string | null;
   init: () => Promise<void>;
   selectGarden: (gardenId: string) => Promise<void>;
   selectBoard: (boardId: string) => Promise<void>;
+  createBoard: (input: { template: string; space: "brain" | "work" }) => Promise<void>;
+  updateBoard: (boardId: string, patch: BoardPatch) => Promise<void>;
+  clearActionError: () => void;
 }
 
 function readTokenFromLocation(): { token: string | null; gardenId: string | null } {
@@ -44,6 +66,14 @@ function pickGarden(gardens: Garden[], requested: string | null): Garden | null 
 }
 
 export const useAtrium = create<AtriumState>((set, get) => {
+  async function fetchBoards(token: string, gardenId: string): Promise<Board[]> {
+    const payload = await apiGet<{ boards: Board[] }>(
+      token,
+      `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
+    );
+    return payload.boards;
+  }
+
   async function loadGarden(token: string, gardenId: string): Promise<void> {
     const [boardsPayload, gardensPayload] = await Promise.all([
       apiGet<{ garden: Garden; boards: Board[] }>(
@@ -55,33 +85,40 @@ export const useAtrium = create<AtriumState>((set, get) => {
     const boards = boardsPayload.boards;
     const mapBoard = boards.find((board) => board.space === "map") ?? boards[0] ?? null;
     let activeBoard: Board | null = null;
+    let cards: Card[] = [];
     if (mapBoard) {
-      const detail = await apiGet<{ board: Board }>(
+      const detail = await apiGet<{ board: Board; cards: Card[] }>(
         token,
         `/api/boards/${encodeURIComponent(mapBoard.id)}`,
       );
       activeBoard = detail.board;
+      cards = detail.cards;
     }
     set({
       gardens: gardensPayload.gardens,
       gardenId,
       boards,
       activeBoard,
+      cards,
       loading: false,
       ready: true,
       error: null,
+      actionError: null,
     });
   }
 
   return {
     token: null,
     gardens: [],
+    templates: [],
     gardenId: null,
     boards: [],
     activeBoard: null,
+    cards: [],
     loading: true,
     ready: false,
     error: null,
+    actionError: null,
 
     init: async () => {
       const { token, gardenId: requested } = readTokenFromLocation();
@@ -96,7 +133,11 @@ export const useAtrium = create<AtriumState>((set, get) => {
       }
       set({ token });
       try {
-        const { gardens } = await apiGet<{ gardens: Garden[] }>(token, "/api/gardens");
+        const [{ gardens }, { templates }] = await Promise.all([
+          apiGet<{ gardens: Garden[] }>(token, "/api/gardens"),
+          apiGet<{ templates: TemplateSummary[] }>(token, "/api/templates"),
+        ]);
+        set({ templates });
         const garden = pickGarden(gardens, requested);
         if (!garden) {
           set({ gardens: [], loading: false, ready: true, error: null });
@@ -130,14 +171,68 @@ export const useAtrium = create<AtriumState>((set, get) => {
       const token = get().token;
       if (!token) return;
       try {
-        const detail = await apiGet<{ board: Board }>(
+        const detail = await apiGet<{ board: Board; cards: Card[] }>(
           token,
           `/api/boards/${encodeURIComponent(boardId)}`,
         );
-        set({ activeBoard: detail.board });
+        set((state) => ({
+          activeBoard: detail.board,
+          cards: detail.cards,
+          actionError: null,
+          boards: state.boards.map((board) =>
+            board.id === detail.board.id ? detail.board : board,
+          ),
+        }));
       } catch (error) {
         set({ error: error instanceof Error ? error.message : String(error) });
       }
     },
+
+    createBoard: async (input) => {
+      const token = get().token;
+      const gardenId = get().gardenId;
+      if (!token || !gardenId) return;
+      try {
+        const created = await apiRequest<{ board: Board; cards: Card[] }>(
+          token,
+          "POST",
+          `/api/gardens/${encodeURIComponent(gardenId)}/boards`,
+          input,
+        );
+        const boards = await fetchBoards(token, gardenId);
+        set({
+          boards,
+          activeBoard: created.board,
+          cards: created.cards,
+          actionError: null,
+        });
+      } catch (error) {
+        set({ actionError: error instanceof Error ? error.message : String(error) });
+      }
+    },
+
+    updateBoard: async (boardId, patch) => {
+      const token = get().token;
+      const gardenId = get().gardenId;
+      if (!token || !gardenId) return;
+      try {
+        const updated = await apiRequest<{ board: Board }>(
+          token,
+          "PATCH",
+          `/api/boards/${encodeURIComponent(boardId)}`,
+          patch,
+        );
+        const boards = await fetchBoards(token, gardenId);
+        set((state) => ({
+          boards,
+          activeBoard: state.activeBoard?.id === boardId ? updated.board : state.activeBoard,
+          actionError: null,
+        }));
+      } catch (error) {
+        set({ actionError: error instanceof Error ? error.message : String(error) });
+      }
+    },
+
+    clearActionError: () => set({ actionError: null }),
   };
 });

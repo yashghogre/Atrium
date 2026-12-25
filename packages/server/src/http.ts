@@ -2,11 +2,17 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import {
+  BoardError,
+  createBoard,
   type GardenRecord,
   type GardenStore,
+  getBoard,
   getGarden,
+  listBoards,
+  listBuiltinTemplates,
   listGardens,
   openGardenStore,
+  updateBoard,
 } from "@atrium/core";
 import type { Server, ServerWebSocket } from "bun";
 
@@ -119,15 +125,45 @@ function serveStatic(ctx: DaemonContext, request: Request, pathname: string): Re
   return new Response(Bun.file(file), { headers });
 }
 
-function handleApi(ctx: DaemonContext, request: Request, url: URL): Response {
-  if (request.method !== "GET")
-    return jsonError(405, "method_not_allowed", "Only GET is supported.");
+function boardError(error: BoardError): Response {
+  const status =
+    error.code === "invalid"
+      ? 400
+      : error.code === "forbidden"
+        ? 403
+        : error.code === "not_found"
+          ? 404
+          : 409;
+  return jsonError(status, error.code, error.message);
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = await request.json();
+  } catch {
+    throw new BoardError("invalid", "Request body must be valid JSON.");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new BoardError("invalid", "Request body must be a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promise<Response> {
+  const method = request.method;
   const pathname = url.pathname;
   if (pathname === "/api/health") {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
     return json({ ok: true, pid: ctx.pid, startedAt: ctx.startedAt, version: "0.1.0" });
   }
   if (pathname === "/api/gardens") {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
     return json({ gardens: listGardens() });
+  }
+  if (pathname === "/api/templates") {
+    if (method !== "GET") return jsonError(405, "method_not_allowed", "Use GET.");
+    return json({ templates: listBuiltinTemplates() });
   }
   const boardsMatch = /^\/api\/gardens\/([^/]+)\/boards$/.exec(pathname);
   if (boardsMatch) {
@@ -138,18 +174,56 @@ function handleApi(ctx: DaemonContext, request: Request, url: URL): Response {
     if (!store) {
       return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
     }
-    return json({ garden, boards: store.listBoards(garden.id) });
+    if (method === "GET") {
+      return json({ garden, boards: listBoards(store, garden.id) });
+    }
+    if (method === "POST") {
+      try {
+        const body = await readJsonObject(request);
+        const detail = createBoard(store, garden.id, body);
+        return json({ board: detail.board, cards: detail.cards }, 201);
+      } catch (error) {
+        if (error instanceof BoardError) return boardError(error);
+        throw error;
+      }
+    }
+    return jsonError(405, "method_not_allowed", "Use GET or POST.");
   }
   const boardMatch = /^\/api\/boards\/([^/]+)$/.exec(pathname);
   if (boardMatch) {
     const boardId = decodeURIComponent(boardMatch[1] as string);
-    for (const garden of listGardens()) {
-      const store = getStore(ctx, garden);
-      if (!store) continue;
-      const detail = store.getBoard(garden.id, boardId);
-      if (detail) return json({ garden, board: detail.board, cards: detail.cards });
+    if (method === "GET") {
+      for (const garden of listGardens()) {
+        const store = getStore(ctx, garden);
+        if (!store) continue;
+        const detail = getBoard(store, garden.id, boardId);
+        if (detail) return json({ garden, board: detail.board, cards: detail.cards });
+      }
+      return jsonError(404, "not_found", `Board ${boardId} was not found.`);
     }
-    return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+    if (method === "PATCH") {
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonObject(request);
+      } catch (error) {
+        if (error instanceof BoardError) return boardError(error);
+        throw error;
+      }
+      for (const garden of listGardens()) {
+        const store = getStore(ctx, garden);
+        if (!store) continue;
+        try {
+          const result = updateBoard(store, garden.id, boardId, body);
+          return json({ board: result.board, summary: result.summary });
+        } catch (error) {
+          if (error instanceof BoardError && error.code === "not_found") continue;
+          if (error instanceof BoardError) return boardError(error);
+          throw error;
+        }
+      }
+      return jsonError(404, "not_found", `Board ${boardId} was not found.`);
+    }
+    return jsonError(405, "method_not_allowed", "Use GET or PATCH.");
   }
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);
 }
@@ -176,7 +250,7 @@ export function createHandler(ctx: DaemonContext) {
         }
         ctx.lastActivity = Date.now();
         try {
-          return handleApi(ctx, request, url);
+          return await handleApi(ctx, request, url);
         } catch (error) {
           console.error("[atrium daemon] request failed:", error);
           return jsonError(500, "internal", "Internal daemon error.");

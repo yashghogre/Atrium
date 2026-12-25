@@ -31,27 +31,46 @@ export async function connectMcp(
   };
 }
 
-export interface ListBoardsResult {
-  garden: { id: string; name: string; path: string };
-  boards: Array<{
-    id: string;
-    space: string;
-    type: string;
-    title: string;
-    card_count: number;
-  }>;
+export interface BoardView {
+  id: string;
+  space: string;
+  type: string;
+  title: string;
+  status: string;
+  temporary: boolean;
+  temp_until: string | null;
+  sort_order: number;
+  rev: number;
+  card_count: number;
+  updated_at: string;
 }
 
-/** Call list_boards and read its structured result, or its structured error payload. */
-export async function callListBoards(
-  session: McpSession,
-  args: { garden_id?: string } = {},
-): Promise<{
+export interface ListBoardsResult {
+  garden: { id: string; name: string; path: string };
+  boards: BoardView[];
+}
+
+export interface WriteBoardResult {
+  ok: boolean;
+  board: BoardView;
+  ids: string[];
+  rev: number;
+  summary: string;
+}
+
+export interface ToolCallOutcome<T> {
   isError: boolean;
-  result?: ListBoardsResult;
+  result?: T;
   error?: { code: string; message: string };
-}> {
-  const response = await session.client.callTool({ name: "list_boards", arguments: args });
+}
+
+/** Call one MCP tool and read its structured result or structured error payload. */
+export async function callTool<T>(
+  session: McpSession,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolCallOutcome<T>> {
+  const response = await session.client.callTool({ name, arguments: args });
   const textBlock = Array.isArray(response.content)
     ? (response.content as Array<{ type: string; text?: string }>).find(
         (block) => block.type === "text",
@@ -62,6 +81,31 @@ export async function callListBoards(
   if (response.isError) {
     return { isError: true, error: parsed?.error };
   }
-  const result = (response.structuredContent ?? parsed) as ListBoardsResult;
+  const result = (response.structuredContent ?? parsed) as T;
   return { isError: false, result };
+}
+
+export function callListBoards(
+  session: McpSession,
+  args: { garden_id?: string } = {},
+): Promise<ToolCallOutcome<ListBoardsResult>> {
+  return callTool<ListBoardsResult>(session, "list_boards", args);
+}
+
+export function callCreateBoard(
+  session: McpSession,
+  args: Record<string, unknown>,
+): Promise<ToolCallOutcome<WriteBoardResult>> {
+  return callTool<WriteBoardResult>(session, "create_board", args);
+}
+
+export function callUpdateBoard(
+  session: McpSession,
+  args: {
+    board_id: string;
+    patch: Record<string, unknown>;
+    expected_rev?: number;
+  },
+): Promise<ToolCallOutcome<WriteBoardResult>> {
+  return callTool<WriteBoardResult>(session, "update_board", args);
 }

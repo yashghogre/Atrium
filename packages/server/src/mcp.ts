@@ -50,22 +50,69 @@ export function resolveGardenForCall(explicitGardenId?: string): GardenRecord {
   return garden;
 }
 
-async function apiGet<T>(runtime: DaemonRuntime, apiPath: string): Promise<T> {
+function toolErrorCode(code: unknown): ToolErrorCode {
+  return code === "invalid" || code === "not_found" || code === "forbidden" || code === "stale_rev"
+    ? code
+    : "internal";
+}
+
+async function apiRequest<T>(
+  runtime: DaemonRuntime,
+  method: string,
+  apiPath: string,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = { authorization: `Bearer ${runtime.token}` };
+  if (body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(`http://127.0.0.1:${runtime.port}${apiPath}`, {
-    headers: { authorization: `Bearer ${runtime.token}` },
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
-  const body = (await response.json().catch(() => null)) as
-    | (T & { error?: { message?: string } })
+  const payload = (await response.json().catch(() => null)) as
+    | (T & { error?: { code?: string; message?: string } })
     | null;
   if (!response.ok) {
     throw new ToolError(
-      "internal",
-      body?.error?.message ?? `Daemon request failed (${response.status})`,
+      toolErrorCode(payload?.error?.code),
+      payload?.error?.message ?? `Daemon request failed (${response.status})`,
     );
   }
-  if (!body) throw new ToolError("internal", "Daemon returned an empty response.");
-  return body;
+  if (!payload) throw new ToolError("internal", "Daemon returned an empty response.");
+  return payload;
+}
+
+function errorResult(error: unknown): {
+  isError: true;
+  content: Array<{ type: "text"; text: string }>;
+} {
+  const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
+  };
+}
+
+function spaceLabel(space: string): string {
+  return space.charAt(0).toUpperCase() + space.slice(1);
+}
+
+function boardView(board: BoardSummary) {
+  return {
+    id: board.id,
+    space: board.space,
+    type: board.type,
+    title: board.title,
+    status: board.status,
+    temporary: board.temporary,
+    temp_until: board.temp_until,
+    sort_order: board.sort_order,
+    rev: board.rev,
+    card_count: board.card_count,
+    updated_at: board.updated_at,
+  };
 }
 
 export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<void> {
@@ -106,15 +153,28 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
     space: z.string(),
     type: z.string(),
     title: z.string(),
+    status: z.string(),
+    temporary: z.boolean(),
+    temp_until: z.string().nullable(),
+    sort_order: z.number().int(),
+    rev: z.number().int(),
     card_count: z.number().int(),
+    updated_at: z.string(),
   });
+  const writeOutput = {
+    ok: z.boolean(),
+    board: boardOutput,
+    ids: z.array(z.string()),
+    rev: z.number().int(),
+    summary: z.string(),
+  };
 
   server.registerTool(
     "list_boards",
     {
       title: "List boards",
       description:
-        "List the Garden's Boards (Map and Inbox) with IDs, Spaces, types and card counts. Uses the Garden for the current project folder unless garden_id is given.",
+        "List the Garden's Boards across Map, Brain, Work, Inbox and Archive with IDs, Spaces, types, temporary state, order, card counts and updated_at. Uses the Garden for the current project folder unless garden_id is given.",
       inputSchema: {
         garden_id: z
           .string()
@@ -131,8 +191,9 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
       try {
         const garden = resolveGardenForCall(garden_id);
         const runtime = await connectDaemon();
-        const payload = await apiGet<{ garden: GardenRecord; boards: BoardSummary[] }>(
+        const payload = await apiRequest<{ garden: GardenRecord; boards: BoardSummary[] }>(
           runtime,
+          "GET",
           `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
         );
         const result = {
@@ -141,25 +202,156 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
             name: payload.garden.name,
             path: payload.garden.path,
           },
-          boards: payload.boards.map((board) => ({
-            id: board.id,
-            space: board.space,
-            type: board.type,
-            title: board.title,
-            card_count: board.card_count,
-          })),
+          boards: payload.boards.map(boardView),
         };
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,
         };
       } catch (error) {
-        const code: ToolErrorCode = error instanceof ToolError ? error.code : "internal";
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: { code, message } }) }],
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_board",
+    {
+      title: "Create board",
+      description:
+        "Create a typed Board in Brain or Work from a built-in Template (brain, plan, research, decision, temporary) with its starter Cards. Optionally set its title, order or temporary flag.",
+      inputSchema: {
+        type: z
+          .string()
+          .optional()
+          .describe(
+            "Board type: brain, plan, research or decision. Optional when template is given.",
+          ),
+        template: z
+          .string()
+          .optional()
+          .describe(
+            "Built-in template id: brain, plan, research, decision or temporary. Copies its starter Cards.",
+          ),
+        space: z
+          .string()
+          .optional()
+          .describe("Space for the new Board: brain or work. Defaults to the template's Space."),
+        title: z.string().optional().describe("Board title. Defaults to the template's title."),
+        temporary: z
+          .boolean()
+          .optional()
+          .describe("Mark the Board temporary (archives after 7 days without activity)."),
+        order: z
+          .number()
+          .int()
+          .optional()
+          .describe("Zero-based position in the Space. Defaults to the end of the list."),
+        garden_id: z
+          .string()
+          .optional()
+          .describe("Garden id to write to instead of the Garden for the current project folder."),
+      },
+      outputSchema: writeOutput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ garden_id, type, template, space, title, temporary, order }) => {
+      try {
+        const garden = resolveGardenForCall(garden_id);
+        const runtime = await connectDaemon();
+        const payload = await apiRequest<{ board: BoardSummary }>(
+          runtime,
+          "POST",
+          `/api/gardens/${encodeURIComponent(garden.id)}/boards`,
+          { type, template, space, title, temporary, order },
+        );
+        const board = boardView(payload.board);
+        const result = {
+          ok: true,
+          board,
+          ids: [board.id],
+          rev: board.rev,
+          summary: `Created ${board.type} board "${board.title}" in ${spaceLabel(board.space)}.`,
         };
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        };
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "update_board",
+    {
+      title: "Update board",
+      description:
+        "Update a Board: rename, move or reorder between Brain and Work, archive it to Archive, set or clear the Temporary flag, or Keep a temporary Board. Pass expected_rev to fail with stale_rev when the Board changed.",
+      inputSchema: {
+        board_id: z.string().describe("Board id to update."),
+        patch: z
+          .object({
+            title: z.string().optional().describe("New title."),
+            space: z.string().optional().describe("Move to brain or work."),
+            order: z.number().int().optional().describe("Zero-based position in the target Space."),
+            archive: z
+              .boolean()
+              .optional()
+              .describe("true archives the Board to the Archive Space."),
+            temporary: z
+              .boolean()
+              .optional()
+              .describe("true sets the Temporary flag; false clears it."),
+            keep: z
+              .boolean()
+              .optional()
+              .describe("true clears the Temporary flag and keeps the Board active."),
+          })
+          .describe("Board changes to apply in one revision."),
+        expected_rev: z
+          .number()
+          .int()
+          .optional()
+          .describe("Expected Board revision; mismatches fail with stale_rev."),
+      },
+      outputSchema: writeOutput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ board_id, patch, expected_rev }) => {
+      try {
+        const runtime = await connectDaemon();
+        const payload = await apiRequest<{ board: BoardSummary; summary: string }>(
+          runtime,
+          "PATCH",
+          `/api/boards/${encodeURIComponent(board_id)}`,
+          { ...patch, expected_rev },
+        );
+        const board = boardView(payload.board);
+        const result = {
+          ok: true,
+          board,
+          ids: [board.id],
+          rev: board.rev,
+          summary: payload.summary,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        };
+      } catch (error) {
+        return errorResult(error);
       }
     },
   );

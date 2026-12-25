@@ -166,14 +166,16 @@ export class TestWorkspace {
   async api<T>(
     open: OpenResult,
     apiPath: string,
-    options: { token?: string | null; method?: string } = {},
+    options: { token?: string | null; method?: string; body?: unknown } = {},
   ): Promise<{ status: number; body: T }> {
     const headers: Record<string, string> = {};
     const token = options.token === undefined ? open.token : options.token;
     if (token) headers.authorization = `Bearer ${token}`;
+    if (options.body !== undefined) headers["content-type"] = "application/json";
     const response = await fetch(`http://127.0.0.1:${open.port}${apiPath}`, {
       method: options.method ?? "GET",
       headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
     const body = (await response.json().catch(() => null)) as T;
     return { status: response.status, body };

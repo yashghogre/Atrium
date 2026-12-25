@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { Board, Card } from "./api";
 import { useAtrium } from "./store";
 
 const SPACES = [
@@ -24,6 +25,63 @@ const EMPTY_COPY: Record<string, string> = {
   work: "Plans, research and decisions will live here.",
   archive: "Finished Boards move here and stay searchable.",
 };
+
+function NewBoardMenu({ space, label }: { space: "brain" | "work"; label: string }) {
+  const templates = useAtrium((state) => state.templates);
+  const createBoard = useAtrium((state) => state.createBoard);
+  const [open, setOpen] = useState(false);
+  const choices = templates.filter((template) => template.creatable);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  return (
+    <div className="newBoardWrap">
+      <button
+        type="button"
+        className="newBoardBtn"
+        aria-label={`New board in ${label}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        ＋ New board
+      </button>
+      {open ? (
+        <div className="tplMenu" role="menu" aria-label={`New board templates for ${label}`}>
+          <div className="tplHead">New board · pick a template</div>
+          {choices.map((template) => (
+            <button
+              key={template.id}
+              type="button"
+              role="menuitem"
+              className="tplItem"
+              onClick={() => {
+                setOpen(false);
+                void createBoard({ template: template.id, space });
+              }}
+            >
+              <i
+                className={`dot ${template.id === "temporary" ? "temporary" : template.id}`}
+                aria-hidden="true"
+              />
+              <span className="tplText">
+                <b>{template.id === "temporary" ? "Temporary board" : template.name}</b>
+                <span>{template.description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function Sidebar() {
   const gardens = useAtrium((state) => state.gardens);
@@ -89,8 +147,9 @@ function Sidebar() {
       <nav id="nav" aria-label="Spaces">
         {SPACES.map((definition) => {
           const spaceBoards = boards.filter((board) => board.space === definition.space);
+          const spaceLabel = definition.label;
           return (
-            <section key={definition.space} className="spaceGroup" aria-label={definition.label}>
+            <section key={definition.space} className="spaceGroup" aria-label={spaceLabel}>
               <h2 className="navLabel">
                 {definition.label}
                 {spaceBoards.length > 0 ? (
@@ -99,6 +158,7 @@ function Sidebar() {
               </h2>
               {spaceBoards.map((board) => {
                 const active = activeBoard?.id === board.id;
+                const dot = board.space === "archive" ? "archive" : board.type;
                 return (
                   <button
                     key={board.id}
@@ -107,8 +167,9 @@ function Sidebar() {
                     aria-current={active ? "page" : undefined}
                     onClick={() => void selectBoard(board.id)}
                   >
-                    <i className={`dot ${board.type}`} aria-hidden="true" />
-                    <span>{board.title}</span>
+                    <i className={`dot ${dot}`} aria-hidden="true" />
+                    <span className="navTitle">{board.title}</span>
+                    {board.temporary ? <span className="navTemp">Temporary</span> : null}
                     {board.card_count > 0 ? (
                       <span className="badge muted">{board.card_count}</span>
                     ) : null}
@@ -118,11 +179,132 @@ function Sidebar() {
               {spaceBoards.length === 0 && definition.empty ? (
                 <p className="spaceEmpty">{definition.empty}</p>
               ) : null}
+              {definition.space === "brain" || definition.space === "work" ? (
+                <NewBoardMenu space={definition.space} label={definition.label} />
+              ) : null}
             </section>
           );
         })}
       </nav>
     </aside>
+  );
+}
+
+function BoardActions({ board }: { board: Board }) {
+  const boards = useAtrium((state) => state.boards);
+  const updateBoard = useAtrium((state) => state.updateBoard);
+  const fixed = board.type === "map" || board.type === "inbox";
+
+  if (fixed) return null;
+  if (board.status === "archived") {
+    return (
+      <fieldset className="boardActions" aria-label="Board actions">
+        <span className="archivedState">Archived</span>
+      </fieldset>
+    );
+  }
+
+  const spaceBoards = boards
+    .filter((item) => item.space === board.space)
+    .sort(
+      (a, b) =>
+        a.sort_order - b.sort_order ||
+        a.created_at.localeCompare(b.created_at) ||
+        a.id.localeCompare(b.id),
+    );
+  const index = spaceBoards.findIndex((item) => item.id === board.id);
+  const canMoveUp = index > 0;
+  const canMoveDown = index >= 0 && index < spaceBoards.length - 1;
+  const targetSpace = board.space === "brain" ? "work" : "brain";
+  const targetLabel = targetSpace === "brain" ? "Brain" : "Work";
+  const daysLeft = board.temp_until
+    ? Math.max(0, Math.ceil((Date.parse(board.temp_until) - Date.now()) / 86_400_000))
+    : 0;
+
+  return (
+    <fieldset className="boardActions" aria-label="Board actions">
+      <button
+        type="button"
+        onClick={() => void updateBoard(board.id, { order: index - 1 })}
+        disabled={!canMoveUp}
+      >
+        Move up
+      </button>
+      <button
+        type="button"
+        onClick={() => void updateBoard(board.id, { order: index + 1 })}
+        disabled={!canMoveDown}
+      >
+        Move down
+      </button>
+      <button type="button" onClick={() => void updateBoard(board.id, { space: targetSpace })}>
+        Move to {targetLabel}
+      </button>
+      {board.temporary ? (
+        <>
+          <span className="tempState" title={board.temp_until ?? undefined}>
+            Temporary · {daysLeft} {daysLeft === 1 ? "day" : "days"} left
+          </span>
+          <button type="button" onClick={() => void updateBoard(board.id, { keep: true })}>
+            Keep
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => void updateBoard(board.id, { temporary: true })}>
+          Make temporary
+        </button>
+      )}
+      <button type="button" onClick={() => void updateBoard(board.id, { archive: true })}>
+        Archive
+      </button>
+    </fieldset>
+  );
+}
+
+function cardText(card: Card): string {
+  try {
+    const parsed = JSON.parse(card.body_json) as { text?: unknown };
+    return typeof parsed.text === "string" ? parsed.text : "";
+  } catch {
+    return "";
+  }
+}
+
+function CardLayer({ board, cards }: { board: Board; cards: Card[] }) {
+  return (
+    <section className="cardLayer" aria-label={`${board.title} board`}>
+      {cards.map((card) => (
+        <article
+          key={card.id}
+          className={`cardTile ${card.kind}`}
+          style={{
+            left: card.x,
+            top: card.y,
+            width: card.w,
+            minHeight: card.h,
+            transform: `rotate(${card.rot}deg)`,
+            zIndex: card.z,
+          }}
+        >
+          <span className="cardKind">{card.kind}</span>
+          <p>{cardText(card)}</p>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function ActionAlert() {
+  const actionError = useAtrium((state) => state.actionError);
+  const clearActionError = useAtrium((state) => state.clearActionError);
+  if (!actionError) return null;
+  return (
+    <div className="actionAlert" role="alert">
+      <span>{actionError}</span>
+      <button type="button" className="alertDismiss" onClick={clearActionError}>
+        Dismiss
+      </button>
+    </div>
   );
 }
 
@@ -132,6 +314,7 @@ function Stage() {
   const error = useAtrium((state) => state.error);
   const gardens = useAtrium((state) => state.gardens);
   const activeBoard = useAtrium((state) => state.activeBoard);
+  const cards = useAtrium((state) => state.cards);
 
   if (!ready || (loading && !activeBoard && gardens.length > 0)) {
     return (
@@ -186,10 +369,15 @@ function Stage() {
           </div>
           <span className="chip">{activeBoard.type}</span>
         </header>
-        <section className="emptyState" aria-label={`${activeBoard.title} board`}>
-          <h2>This board is empty</h2>
-          <p>{EMPTY_COPY[activeBoard.space] ?? "Cards will appear here."}</p>
-        </section>
+        <BoardActions board={activeBoard} />
+        {cards.length === 0 ? (
+          <section className="emptyState" aria-label={`${activeBoard.title} board`}>
+            <h2>This board is empty</h2>
+            <p>{EMPTY_COPY[activeBoard.space] ?? "Cards will appear here."}</p>
+          </section>
+        ) : (
+          <CardLayer board={activeBoard} cards={cards} />
+        )}
       </div>
     </main>
   );
@@ -228,6 +416,7 @@ export function App() {
   return (
     <div className="app">
       <Sidebar />
+      <ActionAlert />
       <Stage />
     </div>
   );

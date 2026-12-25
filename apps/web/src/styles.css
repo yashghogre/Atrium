@@ -422,3 +422,259 @@ button {
   line-height: 1.5;
   color: var(--text-faint);
 }
+
+/* ---------- sidebar: temporary badge and New board menu ---------- */
+.dot.temporary {
+  background: #e08bb5;
+}
+
+.navItem .navTemp {
+  margin-left: auto;
+  flex: none;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: #2a2030;
+  border: 1px solid #4a3352;
+  color: #e8b6d2;
+}
+
+.navItem .navTemp + .badge {
+  margin-left: 4px;
+}
+
+.newBoardWrap {
+  position: relative;
+  padding: 2px 4px 8px;
+}
+
+.newBoardBtn {
+  width: 100%;
+  border: 1px dashed #2e2e3b;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.newBoardBtn:hover,
+.newBoardBtn[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+
+.tplMenu {
+  margin-top: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tplHead {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 4px 6px 5px;
+}
+
+.tplItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 7px 7px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.tplItem:hover {
+  background: #20202a;
+}
+
+.tplItem .dot {
+  margin-top: 4px;
+}
+
+.tplText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tplText b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tplItem .tplText span {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
+/* ---------- stage: board actions ---------- */
+.boardActions {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 56px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.boardActions button {
+  border: 1px solid #2b2b35;
+  background: rgba(18, 18, 24, 0.86);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+}
+
+.boardActions button:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+
+.boardActions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tempState,
+.archivedState {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border-radius: 999px;
+  padding: 5px 10px;
+  border: 1px solid #4a3352;
+  background: #241b29;
+  color: #e8b6d2;
+}
+
+.archivedState {
+  border-color: #33333f;
+  background: #1b1b24;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.actionAlert {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 320px));
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
+  border: 1px solid #6b2f38;
+  background: #2a1418;
+  color: #ffd9de;
+  font-size: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+}
+
+.actionAlert button.alertDismiss {
+  border: 1px solid #6b2f38;
+  background: transparent;
+  color: #ffd9de;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  flex: none;
+}
+
+/* ---------- stage: read-only starter cards ---------- */
+.cardLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.cardTile {
+  position: absolute;
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  color: var(--text-soft);
+}
+
+.cardTile p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cardTile.heading {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 8px 4px;
+}
+
+.cardTile.heading p {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cardTile.decision {
+  border-color: var(--accent-border);
+  background: #16211a;
+}
+
+.cardTile.question {
+  background: #1e1c26;
+  border-color: #34304a;
+}
+
+.cardTile.source,
+.cardTile.link {
+  background: #141c22;
+  border-color: #243745;
+}
+
+.cardKind {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}

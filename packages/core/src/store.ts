@@ -10,6 +10,7 @@ interface RawBoardRow {
   space: Space;
   type: BoardSummary["type"];
   title: string;
+  temp_until: string | null;
   status: "active" | "archived";
   sort_order: number;
   rev: number;
@@ -50,6 +51,11 @@ export class GardenStore {
     this.db.close();
   }
 
+  /** Shared connection for domain modules that keep their own queries (books, cards, diagrams). */
+  get database(): Database {
+    return this.db;
+  }
+
   schemaVersion(): number {
     const row = this.db
       .query<{ version: number | null }, []>(
@@ -82,7 +88,7 @@ export class GardenStore {
   listBoards(gardenId: string): BoardSummary[] {
     const rows = this.db
       .query<RawBoardRow, []>(
-        `SELECT b.id, b.space, b.type, b.title, b.status, b.sort_order, b.rev,
+        `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order, b.rev,
                 b.created_at, b.updated_at,
                 (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
          FROM boards b
@@ -92,13 +98,17 @@ export class GardenStore {
                   b.sort_order ASC, b.created_at ASC`,
       )
       .all();
-    return rows.map((row) => ({ ...row, garden_id: gardenId }));
+    return rows.map((row) => ({
+      ...row,
+      garden_id: gardenId,
+      temporary: row.temp_until !== null,
+    }));
   }
 
   getBoard(gardenId: string, boardId: string): BoardDetail | null {
     const board = this.db
       .query<RawBoardRow, [string]>(
-        `SELECT b.id, b.space, b.type, b.title, b.status, b.sort_order, b.rev,
+        `SELECT b.id, b.space, b.type, b.title, b.temp_until, b.status, b.sort_order, b.rev,
                 b.created_at, b.updated_at,
                 (SELECT COUNT(*) FROM nodes n WHERE n.board_id = b.id) AS card_count
          FROM boards b WHERE b.id = ?`,
@@ -112,7 +122,10 @@ export class GardenStore {
          FROM nodes WHERE board_id = ? ORDER BY z ASC, id ASC`,
       )
       .all(boardId);
-    return { board: { ...board, garden_id: gardenId }, cards };
+    return {
+      board: { ...board, garden_id: gardenId, temporary: board.temp_until !== null },
+      cards,
+    };
   }
 }
 

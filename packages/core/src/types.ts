@@ -21,6 +21,10 @@ export interface BoardSummary {
   type: BoardType;
   title: string;
   status: "active" | "archived";
+  /** True while the Board carries the Temporary flag (temp_until is set). */
+  temporary: boolean;
+  /** ISO time when a Temporary Board moves to Archive; null when not temporary. */
+  temp_until: string | null;
   sort_order: number;
   rev: number;
   card_count: number;
