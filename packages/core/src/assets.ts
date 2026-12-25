@@ -86,6 +86,15 @@ const EXTENSION_MIME: Record<string, string> = {
   ".webm": "video/webm",
   ".mov": "video/quicktime",
   ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/mp4",
+  ".flac": "audio/flac",
+  ".weba": "audio/webm",
   ".pdf": "application/pdf",
   ".txt": "text/plain",
   ".md": "text/markdown",
@@ -118,18 +127,24 @@ function sniffMime(bytes: Uint8Array): string | null {
   if (startsWithBytes(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (startsWithBytes(bytes, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61])) return "image/gif";
   if (startsWithBytes(bytes, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])) return "image/gif";
-  if (
-    startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) &&
-    bytes.length >= 12 &&
-    String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP"
-  ) {
-    return "image/webp";
+  if (startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) && bytes.length >= 12) {
+    const riffType = String.fromCharCode(...bytes.subarray(8, 12));
+    if (riffType === "WEBP") return "image/webp";
+    if (riffType === "WAVE") return "audio/wav";
   }
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return "application/pdf";
   if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(4, 8)) === "ftyp") {
+    const brand = String.fromCharCode(...bytes.subarray(8, 12));
+    if (brand === "M4A " || brand === "M4B ") return "audio/mp4";
     return "video/mp4";
   }
   if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return "video/webm";
+  if (startsWithBytes(bytes, [0x4f, 0x67, 0x67, 0x53])) return "audio/ogg";
+  if (startsWithBytes(bytes, [0x66, 0x4c, 0x61, 0x43])) return "audio/flac";
+  if (startsWithBytes(bytes, [0x49, 0x44, 0x33])) return "audio/mpeg";
+  if (bytes.length >= 2 && bytes[0] === 0xff && ((bytes[1] as number) & 0xe0) === 0xe0) {
+    return "audio/mpeg";
+  }
   return null;
 }
 
@@ -245,6 +260,11 @@ export function storeAsset(db: Database, input: StoreAssetInput): StoreAssetResu
     throw new AssetError("invalid", "filename must be 255 characters or fewer.");
   }
   const mime = normalizeMime(input.mime, bytes);
+  if (input.durationMs !== undefined && input.durationMs !== null) {
+    if (!Number.isSafeInteger(input.durationMs) || input.durationMs < 0) {
+      throw new AssetError("invalid", "durationMs must be a non-negative integer.");
+    }
+  }
   const id = createHash("sha256").update(bytes).digest("hex");
 
   const existing = readAssetMeta(db, id);
@@ -254,6 +274,8 @@ export function storeAsset(db: Database, input: StoreAssetInput): StoreAssetResu
   const width = input.width ?? sniffed?.width ?? null;
   const height = input.height ?? sniffed?.height ?? null;
   const durationMs = input.durationMs ?? null;
+  // v0.1.0 does not transcribe audio; never store a transcript for an audio Asset.
+  const transcript = mime.startsWith("audio/") ? null : (input.transcript ?? null);
   const source: Record<string, unknown> = { ...(input.source ?? {}) };
   if (filename !== null) source.filename = filename;
 
@@ -271,7 +293,7 @@ export function storeAsset(db: Database, input: StoreAssetInput): StoreAssetResu
       height,
       durationMs,
       input.alt ?? null,
-      input.transcript ?? null,
+      transcript,
       JSON.stringify(source),
       new Date().toISOString(),
     );

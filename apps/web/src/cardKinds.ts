@@ -1,6 +1,12 @@
 import type { CardKind, MediaCardKind } from "./api";
 
-export const MEDIA_CARD_KINDS: readonly MediaCardKind[] = ["image", "gif", "video", "file/pdf"];
+export const MEDIA_CARD_KINDS: readonly MediaCardKind[] = [
+  "image",
+  "gif",
+  "voice",
+  "video",
+  "file/pdf",
+];
 
 export function isMediaKind(kind: CardKind): kind is MediaCardKind {
   return (MEDIA_CARD_KINDS as readonly string[]).includes(kind);
@@ -12,9 +18,11 @@ export function mediaKindForFile(file: { type: string; name: string }): MediaCar
   const name = file.name.toLowerCase();
   if (mime === "image/gif" || (!mime && name.endsWith(".gif"))) return "gif";
   if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "voice";
   if (mime.startsWith("video/")) return "video";
   if (!mime) {
     if (/\.(png|jpe?g|webp|avif|bmp)$/.test(name)) return "image";
+    if (/\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba)$/.test(name)) return "voice";
     if (/\.(mp4|m4v|webm|mov|ogv)$/.test(name)) return "video";
   }
   return "file/pdf";
@@ -186,6 +194,16 @@ export const MEDIA_KIND_META: CardKindMeta[] = [
     defaultText: "",
     minW: 160,
     minH: 120,
+  },
+  {
+    kind: "voice",
+    label: "Voice note",
+    hint: "Record audio",
+    defaultW: 320,
+    defaultH: 150,
+    defaultText: "",
+    minW: 220,
+    minH: 110,
   },
   {
     kind: "file/pdf",

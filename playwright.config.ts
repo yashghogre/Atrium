@@ -10,6 +10,10 @@ export default defineConfig({
   use: {
     headless: true,
     viewport: { width: 1280, height: 800 },
+    // Deterministic fake microphone for voice note recording; permission is granted per test.
+    launchOptions: {
+      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    },
   },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 });

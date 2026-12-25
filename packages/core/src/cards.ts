@@ -27,7 +27,7 @@ export type TextCardKind = (typeof TEXT_CARD_KINDS)[number];
 /** Frame Cards group Cards; the tracker Template creates them as status columns. */
 export const FRAME_CARD_KIND = "frame" as const;
 
-export const MEDIA_CARD_KINDS = ["image", "gif", "video", "file/pdf"] as const;
+export const MEDIA_CARD_KINDS = ["image", "gif", "voice", "video", "file/pdf"] as const;
 export type MediaCardKind = (typeof MEDIA_CARD_KINDS)[number];
 
 /** Frames group Cards on one Board; Portals jump to another Board. */
@@ -54,6 +54,7 @@ export const CARD_DIMENSIONS: Record<CardKind, { w: number; h: number }> = {
   table: { w: 360, h: 200 },
   image: { w: 320, h: 240 },
   gif: { w: 320, h: 240 },
+  voice: { w: 320, h: 150 },
   video: { w: 360, h: 240 },
   "file/pdf": { w: 300, h: 180 },
   frame: { w: 420, h: 300 },

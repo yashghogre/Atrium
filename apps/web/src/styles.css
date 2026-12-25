@@ -1896,3 +1896,144 @@ button {
 .frame-card .frameCardHead {
   padding: 10px 12px;
 }
+
+/* ---------- voice notes ---------- */
+.card-voice {
+  padding: 10px 12px;
+  background: #121a15;
+  border-color: #2b3f33;
+}
+
+.card-voice .cardKicker {
+  color: #8fdcab;
+  opacity: 1;
+  margin-bottom: 5px;
+}
+
+.card-voice .cardBody {
+  overflow: hidden;
+}
+
+.card-voice .mediaFrame {
+  border-color: #2b3f33;
+  background: #0f1512;
+  padding: 8px;
+}
+
+.mediaAudio {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.voiceRecorder {
+  position: absolute;
+  left: 16px;
+  bottom: 62px;
+  z-index: 22;
+  width: min(340px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--menu-border);
+  background: var(--surface-raised);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.voiceRecorderHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voiceRecorderHead h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.voiceRecorderClose {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.voiceRecorderClose:hover {
+  background: #262632;
+  color: #fff;
+}
+
+.voiceHint,
+.voiceStatus,
+.voiceError {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.voiceHint {
+  color: var(--text-muted);
+}
+
+.voiceStatus {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.voiceError {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #5a2b33;
+  background: #2a1a1d;
+  color: #f6d5da;
+}
+
+.voiceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voiceBtn {
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: #1c1c25;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.voiceBtn.voicePrimary {
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
+  color: var(--accent-text);
+}
+
+.voiceBtn.voiceStop {
+  border-color: #6a3038;
+  background: #2f1b1f;
+  color: #ffd7dc;
+}
+
+.voiceBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.voiceBtn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: #fff;
+}

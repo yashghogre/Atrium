@@ -7,6 +7,7 @@ import { PortalCard } from "./PortalCard";
 import { StatusSummary } from "./StatusSummary";
 import { useAtrium } from "./store";
 import { TextCard } from "./TextCard";
+import { VoiceRecorder } from "./VoiceRecorder";
 
 const EMPTY_COPY: Record<string, string> = {
   map: "Your Garden's pinned overview will live here.",
@@ -37,6 +38,7 @@ export function BoardCanvas() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [portalPickerOpen, setPortalPickerOpen] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
   const portalPickerRef = useRef(false);
@@ -131,7 +133,7 @@ export function BoardCanvas() {
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       const target = event.target as Element | null;
-      if (target?.closest("[role='menu'], [role='toolbar'], .zoompill")) return;
+      if (target?.closest("[role='menu'], [role='toolbar'], .zoompill, .voiceRecorder")) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
       const sx = event.clientX - rect.left;
@@ -208,7 +210,7 @@ export function BoardCanvas() {
     const target = event.target as Element;
     if (
       target.closest(
-        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill, .statusSummary",
+        "[data-card], button, textarea, input, [role='menu'], [role='toolbar'], .zoompill, .statusSummary, .voiceRecorder",
       )
     ) {
       return;
@@ -310,6 +312,14 @@ export function BoardCanvas() {
   function openPortalPicker(): void {
     setMenuOpen(false);
     setPortalPickerOpen(true);
+  }
+
+  async function saveVoice(blob: Blob, durationMs: number): Promise<boolean> {
+    if (!useAtrium.getState().activeBoard) return false;
+    const meta = kindMeta("voice");
+    const position = placeCard(meta.defaultW, meta.defaultH);
+    const card = await useAtrium.getState().saveVoiceCard(blob, durationMs, position.x, position.y);
+    return card !== null;
   }
 
   async function ingestFiles(
@@ -477,6 +487,21 @@ export function BoardCanvas() {
             type="button"
             role="menuitem"
             className="insertItem"
+            aria-label="Voice note"
+            onClick={() => {
+              setMenuOpen(false);
+              setRecorderOpen(true);
+            }}
+          >
+            <span className="insertName">Voice note</span>
+            <span className="insertHint" aria-hidden="true">
+              Record audio
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="insertItem"
             aria-label="Upload media"
             onClick={() => {
               setMenuOpen(false);
@@ -489,6 +514,10 @@ export function BoardCanvas() {
             </span>
           </button>
         </div>
+      ) : null}
+
+      {recorderOpen ? (
+        <VoiceRecorder onClose={() => setRecorderOpen(false)} onSave={saveVoice} />
       ) : null}
 
       <fieldset className="zoompill" aria-label="Board zoom">

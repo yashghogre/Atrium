@@ -55,9 +55,14 @@ function prepareCardCreateInput(db: Database, gardenDir: string, item: unknown):
     if (item.mime !== undefined && typeof item.mime !== "string") {
       throw new CardError("invalid", "mime must be a string.");
     }
+    // A voice Card's .webm file is audio even though .webm defaults to video/webm.
+    const inferredMime =
+      kind === "voice" && typeof item.mime !== "string" && /\.webm$/i.test(item.file_path)
+        ? "audio/webm"
+        : undefined;
     try {
       const stored = storeAssetFromPath(db, item.file_path, gardenDir, {
-        mime: typeof item.mime === "string" ? item.mime : undefined,
+        mime: typeof item.mime === "string" ? item.mime : inferredMime,
       });
       assetId = stored.asset.id;
       defaultFilename = stored.asset.filename ?? undefined;
