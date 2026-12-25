@@ -19,6 +19,7 @@ import { registerMediaTools } from "./mcpMedia";
 import { registerRenderTools } from "./mcpRender";
 import { registerSearchTools } from "./mcpSearch";
 import { registerUnderstandingTools } from "./mcpUnderstand";
+import { registerValidationTools } from "./mcpValidate";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
 import { ToolError, type ToolErrorCode } from "./toolError";
 
@@ -468,6 +469,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   registerControlTools(server, cardToolDeps);
   registerRenderTools(server, cardToolDeps);
   registerIconTools(server, cardToolDeps);
+  registerValidationTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

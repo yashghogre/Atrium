@@ -25,7 +25,7 @@
 | `get_media` | `asset_id`, `garden_id?` | Asset metadata and image content for images and GIFs |
 | `changes_since` | `rev`, `board_id?`, `garden_id?` | Changes after `rev`: actor, actor_kind, op, board_id, node_id, invertible patch, created_at, reverted_by_rev |
 | `search_icons`, `search_gifs` | query | Curated Iconify-style icon names plus uploaded custom icons / online GIF results |
-| `validate_board` | `board_id` | Deterministic problems |
+| `validate_board` | `board_id`, `garden_id?` | Deterministic read-only findings for broken edges, missing icons or shapes, dangling source paths, stale verified commits and layout warnings; never auto-fixes |
 | `render_png` | target | PNG preview |
 | `read_skill` | `topic?` | Topic index or one topic's Markdown |
 
@@ -63,6 +63,7 @@ The bundled skill is also exposed as MCP resources:
 - `atrium://skill/board-rules.md`
 - `atrium://skill/templates.md`
 - `atrium://skill/recipes.md`
+- `atrium://skill/review.md`
 - `atrium://skill/schema.md`
 
 `read_skill` returns the same content as these resources and the files in `packages/skill`.

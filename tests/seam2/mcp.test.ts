@@ -119,6 +119,7 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
     "delete_nodes",
     "render_png",
     "search_icons",
+    "validate_board",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -228,6 +229,15 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
   );
   expect(deleteEdgesProps).toContain("dry_run");
   expect(deleteEdgesProps).toContain("confirmation_token");
+
+  const validateBoard = byName.get("validate_board");
+  expect(validateBoard?.annotations?.readOnlyHint).toBe(true);
+  expect(validateBoard?.inputSchema.required ?? []).toContain("board_id");
+  const validateProps = Object.keys(
+    (validateBoard?.inputSchema.properties ?? {}) as Record<string, unknown>,
+  );
+  expect(validateProps).toContain("board_id");
+  expect(validateProps).toContain("garden_id");
 });
 
 test("list_boards resolves the Garden from a project subfolder and returns Map and Inbox boards", async () => {

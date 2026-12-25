@@ -38,13 +38,11 @@ Only after reading should you plan edits. Keep the Board's structure and existin
 - MCP reads never create a Garden and never modify data. Never call `create_garden` unless the person explicitly asked for a new Garden in the current project folder.
 - Never edit or create `AGENTS.md`; it belongs to the person's repository, not the app or an agent task.
 
-## Review recipe (placeholder)
+## Review recipe
 
-A full review recipe lands with deterministic `validate_board` checks and the agent review workflow. For now:
+For reviewing code, ADRs or documents against a Board, read the `review` topic with `read_skill("review")`. In short:
 
-1. Read the Board with `get_board_outline` and the Cards you are reviewing with `get_node`; follow `source_paths` in the repository.
-2. Compare claims and diagrams against the code, ADRs or documents at `verified_commit`.
-3. When you find drift or a question, write it as a Card with status and a source link instead of editing other people's Cards in place.
-4. Call `changes_since` when you finish so the person can review your findings.
-
-This section will be expanded when the review tools and standards checks ship.
+1. Call `validate_board(board_id)` for deterministic checks (broken edges, missing icons or shapes, dangling source paths, stale verified commits, layout warnings). It never auto-fixes anything.
+2. Read the Board with `get_board_outline` and the Cards you are reviewing with `get_node`; follow `source_paths` and the relevant `docs/adr/` files in the repository.
+3. Compare claims and diagrams against the code, ADRs or documents at `verified_commit`, then write each finding as a Card with status, tags and a source link instead of editing other people's Cards in place.
+4. Call `changes_since` when you finish so the person can review your findings. Do not edit `AGENTS.md`.

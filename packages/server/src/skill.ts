@@ -1,6 +1,7 @@
 import boardRules from "../../skill/board-rules.md" with { type: "text" };
-import overview from "../../skill/SKILL.md" with { type: "text" };
 import recipes from "../../skill/recipes.md" with { type: "text" };
+import review from "../../skill/review.md" with { type: "text" };
+import overview from "../../skill/SKILL.md" with { type: "text" };
 import schema from "../../skill/schema.md" with { type: "text" };
 import templates from "../../skill/templates.md" with { type: "text" };
 
@@ -44,10 +45,19 @@ export const SKILL_TOPICS: readonly SkillTopic[] = [
     id: "recipes",
     title: "Recipes",
     description:
-      "Agent workflow: read before editing, tags/status/source links, revision etiquette, safe writes and the review recipe placeholder.",
+      "Agent workflow: read before editing, tags/status/source links, revision etiquette, safe writes and the review pointer.",
     uri: "atrium://skill/recipes.md",
     file: "recipes.md",
     content: recipes,
+  },
+  {
+    id: "review",
+    title: "Review recipe",
+    description:
+      "Review code, ADRs or documents against a Board: run validate_board, read source material, write findings as Cards and never auto-fix.",
+    uri: "atrium://skill/review.md",
+    file: "review.md",
+    content: review,
   },
   {
     id: "schema",

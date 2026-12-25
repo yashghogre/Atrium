@@ -32,6 +32,7 @@ import { handlePresenceRoute } from "./httpPresence";
 import { handleSearchRoute } from "./httpSearch";
 import { handleTemplateRoute } from "./httpTemplates";
 import { handleUnderstandRoute } from "./httpUnderstand";
+import { handleValidateRoute } from "./httpValidate";
 import type { PresenceRegistry } from "./presence";
 
 export interface WsPresence {
@@ -316,6 +317,8 @@ async function handleApi(ctx: DaemonContext, request: Request, url: URL): Promis
   if (templateResponse) return templateResponse;
   const understandResponse = await handleUnderstandRoute(ctx, request, url);
   if (understandResponse) return understandResponse;
+  const validateResponse = await handleValidateRoute(ctx, request, url);
+  if (validateResponse) return validateResponse;
   const controlResponse = await handleControlRoute(ctx, request, url);
   if (controlResponse) return controlResponse;
   return jsonError(404, "not_found", `Unknown API route: ${pathname}`);

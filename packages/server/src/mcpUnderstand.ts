@@ -173,13 +173,13 @@ export function registerUnderstandingTools(server: McpServer, deps: CardToolDeps
     {
       title: "Read Atrium skill",
       description:
-        "Read the bundled Atrium skill. Call with no topic for the index of topics (overview, board-rules, templates, recipes, schema); pass a topic for its Markdown content. The same content is exposed as MCP resources at atrium://skill/. Read-only and needs no Garden.",
+        "Read the bundled Atrium skill. Call with no topic for the index of topics (overview, board-rules, templates, recipes, review, schema); pass a topic for its Markdown content. The same content is exposed as MCP resources at atrium://skill/. Read-only and needs no Garden.",
       inputSchema: {
         topic: z
           .string()
           .optional()
           .describe(
-            "Topic id: overview, board-rules, templates, recipes or schema. Omit for the index.",
+            "Topic id: overview, board-rules, templates, recipes, review or schema. Omit for the index.",
           ),
       },
       annotations: { readOnlyHint: true },

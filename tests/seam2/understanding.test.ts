@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  type ChangesResult,
   callCreateBoard,
   callCreateEdges,
   callGetBoardOutline,
@@ -13,7 +14,7 @@ import {
   callListGardens,
   callReadSkill,
   callTool,
-  type ChangesResult,
+  callValidateBoard,
   connectMcp,
   type McpSession,
   type SkillIndexView,
@@ -1169,6 +1170,7 @@ test("read_skill returns an index and topics matching MCP resources and bundled 
     "board-rules",
     "templates",
     "recipes",
+    "review",
     "schema",
   ]);
   const files: Record<string, string> = {
@@ -1176,6 +1178,7 @@ test("read_skill returns an index and topics matching MCP resources and bundled 
     "board-rules": "board-rules.md",
     templates: "templates.md",
     recipes: "recipes.md",
+    review: "review.md",
     schema: "schema.md",
   };
   const contents = new Map<string, string>();
@@ -1222,10 +1225,32 @@ test("read_skill returns an index and topics matching MCP resources and bundled 
     "expected_rev",
     "stale_rev",
     "source link",
-    "Review recipe (placeholder)",
+    "Review recipe",
+    'read_skill("review")',
     "AGENTS.md",
   ]) {
     expect(recipes).toContain(phrase);
+  }
+  const review = contents.get("review") ?? "";
+  for (const phrase of [
+    "validate_board",
+    "docs/adr/",
+    "source_paths",
+    "verified_commit",
+    "status",
+    "tags",
+    "create_nodes",
+    "never auto-fixes",
+    "broken_edge",
+    "broken_diagram_edge",
+    "missing_icon",
+    "missing_shape",
+    "dangling_source_path",
+    "stale_verified_commit",
+    "layout_overlap",
+    "AGENTS.md",
+  ]) {
+    expect(review).toContain(phrase);
   }
   const schema = contents.get("schema") ?? "";
   for (const phrase of [
@@ -1233,6 +1258,8 @@ test("read_skill returns an index and topics matching MCP resources and bundled 
     "get_context",
     "get_subgraph",
     "read_skill",
+    "validate_board",
+    "atrium://skill/review.md",
     "atrium://skill/",
   ]) {
     expect(schema).toContain(phrase);
@@ -1298,6 +1325,8 @@ test("read tools never create or modify Garden data, files or AGENTS.md", async 
     await callTool(session, "search", { query: "Read-only" }),
     await callReadSkill(session),
     await callReadSkill(session, { topic: "recipes" }),
+    await callReadSkill(session, { topic: "review" }),
+    await callValidateBoard(session, { board_id: map.id }),
   ];
   for (const read of reads) expect(read.isError).toBe(false);
 

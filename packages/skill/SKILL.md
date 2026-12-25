@@ -24,7 +24,8 @@ Each project Garden lives in `.atrium/atrium.sqlite`; agents reach it through th
 |---|---|
 | `board-rules` | Spaces, Board types, Frames, Portals, Card kinds, status, tags, source links, revisions |
 | `templates` | Built-in Templates and user-saved Templates |
-| `recipes` | Agent workflow recipes: understanding, editing safely, tagging and status, review placeholder |
+| `recipes` | Agent workflow recipes: understanding, editing safely, tagging and status, review pointer |
+| `review` | Agent review recipe: read code or ADRs, record findings as Cards, and use `validate_board` for deterministic checks |
 | `schema` | Tool quick reference, Card body shapes, structured errors and MCP resources |
 
 MCP resources mirror the bundled skill files at `atrium://skill/SKILL.md` and `atrium://skill/<topic>.md`.

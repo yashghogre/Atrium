@@ -695,3 +695,37 @@ export function callSearchIcons(
 ): Promise<ToolCallOutcome<SearchIconsResult>> {
   return callTool<SearchIconsResult>(session, "search_icons", args);
 }
+
+export interface ValidationFindingView {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  board_id: string;
+  card_id?: string;
+  path?: string;
+  edge_id?: string;
+  diagram_id?: string;
+  element_id?: string;
+  commit?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ValidationResultView {
+  garden: { id: string; name: string; path: string };
+  ok: boolean;
+  board_id: string;
+  findings: ValidationFindingView[];
+  summary: {
+    total: number;
+    errors: number;
+    warnings: number;
+    by_code: Record<string, number>;
+  };
+}
+
+export function callValidateBoard(
+  session: McpSession,
+  args: { board_id: string; garden_id?: string },
+): Promise<ToolCallOutcome<ValidationResultView>> {
+  return callTool<ValidationResultView>(session, "validate_board", args);
+}
