@@ -43,6 +43,8 @@ export type NodeShape = "box" | "diamond" | "pill";
 export type DiagramEdgeLine = "solid" | "dashed";
 export type DiagramEdgeArrow = "forward" | "back" | "both" | "none";
 export type DiagramEdgeRouting = "elbow" | "straight" | "arc";
+export type NodeGifPlacement = "tile" | "background";
+export type EdgeGifPlacement = "midpoint" | "head";
 
 export interface DiagramNode {
   id: string;
@@ -54,6 +56,8 @@ export interface DiagramNode {
   w: number;
   h: number;
   style?: Record<string, unknown>;
+  gifAssetId?: string;
+  gifPlacement?: NodeGifPlacement;
 }
 
 export interface DiagramEdge {
@@ -64,6 +68,8 @@ export interface DiagramEdge {
   style: DiagramEdgeLine;
   arrow: DiagramEdgeArrow;
   routing: DiagramEdgeRouting;
+  gifAssetId?: string;
+  gifPlacement?: EdgeGifPlacement;
 }
 
 export interface DiagramGraph {

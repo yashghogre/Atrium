@@ -14,6 +14,7 @@ import { registerEdgeTools } from "./mcpEdges";
 import { registerGifTools } from "./mcpGifs";
 import { registerHistoryTools } from "./mcpHistory";
 import { registerMediaTools } from "./mcpMedia";
+import { registerRenderTools } from "./mcpRender";
 import { registerSearchTools } from "./mcpSearch";
 import { registerUnderstandingTools } from "./mcpUnderstand";
 import { type DaemonRuntime, ensureDaemon, type SpawnSpec } from "./runtime";
@@ -462,6 +463,7 @@ export async function runMcpServer(options: { spawnSpec: SpawnSpec }): Promise<v
   registerHistoryTools(server, cardToolDeps);
   registerUnderstandingTools(server, cardToolDeps);
   registerDiagramTools(server, cardToolDeps);
+  registerRenderTools(server, cardToolDeps);
 
   const transport = new StdioServerTransport();
   const exitCleanly = () => {

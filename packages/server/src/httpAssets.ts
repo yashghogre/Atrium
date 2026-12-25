@@ -5,6 +5,7 @@ import {
   type GardenRecord,
   type GardenStore,
   getGarden,
+  listAssets,
   listGardens,
   openGardenStore,
   readAssetBytes,
@@ -116,13 +117,19 @@ export async function handleAssetRoute(
   try {
     const uploadMatch = /^\/api\/gardens\/([^/]+)\/assets$/.exec(pathname);
     if (uploadMatch) {
-      if (method !== "POST") return jsonError(405, "method_not_allowed", "Use POST.");
+      if (method !== "GET" && method !== "POST") {
+        return jsonError(405, "method_not_allowed", "Use GET or POST.");
+      }
       const gardenId = decodePart(uploadMatch[1] as string);
       const garden = getGarden(gardenId);
       if (!garden) return jsonError(404, "not_found", `Garden ${gardenId} is not registered.`);
       const store = storeForGarden(ctx, garden);
       if (!store) {
         return jsonError(404, "not_found", `Garden database is missing at ${garden.db_path}.`);
+      }
+      if (method === "GET") {
+        const mime = url.searchParams.get("mime")?.trim() || undefined;
+        return json({ assets: listAssets(store.database, { mime }) });
       }
       const parts = await readUpload(request, url);
       const width = optionalInt(url, "width");

@@ -113,6 +113,7 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
     "delete_diagram_elements",
     "layout_diagram",
     "get_diagram",
+    "render_png",
   ]);
   const byName = new Map(tools.tools.map((tool) => [tool.name, tool]));
 
@@ -152,6 +153,8 @@ test("atrium mcp exposes board, card, media, edge, gif, search, understanding an
   expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("board_id");
   expect(byName.get("create_nodes")?.inputSchema.required ?? []).toContain("nodes");
   expect(byName.get("update_nodes")?.inputSchema.required ?? []).toContain("nodes");
+  expect(byName.get("render_png")?.annotations?.readOnlyHint).toBe(true);
+  expect(byName.get("render_png")?.inputSchema.required ?? []).toContain("target");
   expect(byName.get("get_media")?.annotations?.readOnlyHint).toBe(true);
   expect(byName.get("get_media")?.inputSchema.required ?? []).toContain("asset_id");
   expect(

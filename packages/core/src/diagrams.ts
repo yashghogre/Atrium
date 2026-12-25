@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { isAssetId, readAssetBytes, readAssetMeta } from "./assets";
 import { boardExists, CARD_DIMENSIONS, type CardDto, CardError, getCard } from "./cards";
 import { layoutDiagramGraph, LAYOUT_ALGORITHMS } from "./diagramLayout";
 import type { EdgeArrow, EdgeLine } from "./edges";
@@ -30,6 +31,19 @@ export const EDGE_ARROWS = ["forward", "back", "both", "none"] as const;
 export const EDGE_ROUTINGS = ["elbow", "straight", "arc"] as const;
 export type EdgeRouting = (typeof EDGE_ROUTINGS)[number];
 
+/** Node GIF Decorations render as a small tile or as the node background behind the label. */
+export const NODE_GIF_PLACEMENTS = ["tile", "background"] as const;
+export type NodeGifPlacement = (typeof NODE_GIF_PLACEMENTS)[number];
+export const DEFAULT_NODE_GIF_PLACEMENT: NodeGifPlacement = "tile";
+
+/** Edge GIF Decorations render as a sticker at the midpoint or near the arrow head. */
+export const EDGE_GIF_PLACEMENTS = ["midpoint", "head"] as const;
+export type EdgeGifPlacement = (typeof EDGE_GIF_PLACEMENTS)[number];
+export const DEFAULT_EDGE_GIF_PLACEMENT: EdgeGifPlacement = "midpoint";
+
+/** Largest GIF Asset allowed as a diagram Decoration. */
+export const MAX_DECORATION_GIF_BYTES = 2 * 1024 * 1024;
+
 export interface DiagramNode {
   id: string;
   /** Node kind; basic shapes are `shape` nodes. */
@@ -41,6 +55,8 @@ export interface DiagramNode {
   w: number;
   h: number;
   style?: Record<string, unknown>;
+  gifAssetId?: string;
+  gifPlacement?: NodeGifPlacement;
 }
 
 export interface DiagramEdge {
@@ -51,6 +67,8 @@ export interface DiagramEdge {
   style: EdgeLine;
   arrow: EdgeArrow;
   routing: EdgeRouting;
+  gifAssetId?: string;
+  gifPlacement?: EdgeGifPlacement;
 }
 
 export interface DiagramGraph {
@@ -131,6 +149,20 @@ function storedShape(value: unknown): NodeShape {
   return "box";
 }
 
+function storedNodeGifPlacement(value: unknown): NodeGifPlacement {
+  if (typeof value === "string" && (NODE_GIF_PLACEMENTS as readonly string[]).includes(value)) {
+    return value as NodeGifPlacement;
+  }
+  return DEFAULT_NODE_GIF_PLACEMENT;
+}
+
+function storedEdgeGifPlacement(value: unknown): EdgeGifPlacement {
+  if (typeof value === "string" && (EDGE_GIF_PLACEMENTS as readonly string[]).includes(value)) {
+    return value as EdgeGifPlacement;
+  }
+  return DEFAULT_EDGE_GIF_PLACEMENT;
+}
+
 /**
  * Read a stored graph defensively. Older or seeded rows may use `kind` for the
  * shape and omit edge defaults; reads normalize them without writing back.
@@ -159,6 +191,10 @@ export function parseStoredGraph(json: string): DiagramGraph {
     if (node.style && typeof node.style === "object" && !Array.isArray(node.style)) {
       normalized.style = node.style as Record<string, unknown>;
     }
+    if (typeof node.gifAssetId === "string" && isAssetId(node.gifAssetId)) {
+      normalized.gifAssetId = node.gifAssetId;
+      normalized.gifPlacement = storedNodeGifPlacement(node.gifPlacement);
+    }
     nodes.push(normalized);
   }
   const edges: DiagramEdge[] = [];
@@ -167,7 +203,7 @@ export function parseStoredGraph(json: string): DiagramGraph {
     const edge = item as Record<string, unknown>;
     if (typeof edge.id !== "string" || typeof edge.from !== "string" || typeof edge.to !== "string")
       continue;
-    edges.push({
+    const normalized: DiagramEdge = {
       id: edge.id,
       from: edge.from,
       to: edge.to,
@@ -178,7 +214,12 @@ export function parseStoredGraph(json: string): DiagramGraph {
           ? edge.arrow
           : "forward",
       routing: edge.routing === "straight" || edge.routing === "arc" ? edge.routing : "elbow",
-    });
+    };
+    if (typeof edge.gifAssetId === "string" && isAssetId(edge.gifAssetId)) {
+      normalized.gifAssetId = edge.gifAssetId;
+      normalized.gifPlacement = storedEdgeGifPlacement(edge.gifPlacement);
+    }
+    edges.push(normalized);
   }
   return { nodes, edges };
 }
@@ -189,6 +230,7 @@ const heightSchema = finiteSchema.min(30).max(4000);
 const labelSchema = z.string().max(500);
 const styleSchema = z.record(z.string(), z.unknown());
 const expectedRevSchema = z.number().int().min(1);
+const gifAssetIdSchema = z.union([z.string().min(1).max(128), z.null()]).optional();
 
 function elementIdSchema() {
   return z
@@ -223,6 +265,8 @@ const nodeAddSchema = z
     w: widthSchema.optional(),
     h: heightSchema.optional(),
     style: styleSchema.optional(),
+    gifAssetId: gifAssetIdSchema,
+    gifPlacement: z.enum(NODE_GIF_PLACEMENTS).optional(),
   })
   .strict();
 
@@ -243,6 +287,8 @@ const nodePatchSchema = z
     y: finiteSchema.optional(),
     w: widthSchema.optional(),
     h: heightSchema.optional(),
+    gifAssetId: gifAssetIdSchema,
+    gifPlacement: z.enum(NODE_GIF_PLACEMENTS).optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -276,6 +322,8 @@ const edgeAddSchema = z
     style: z.enum(EDGE_STYLES).optional(),
     arrow: z.enum(EDGE_ARROWS).optional(),
     routing: z.enum(EDGE_ROUTINGS).optional(),
+    gifAssetId: gifAssetIdSchema,
+    gifPlacement: z.enum(EDGE_GIF_PLACEMENTS).optional(),
   })
   .strict();
 
@@ -292,6 +340,8 @@ const edgePatchSchema = z
     style: z.enum(EDGE_STYLES).optional(),
     arrow: z.enum(EDGE_ARROWS).optional(),
     routing: z.enum(EDGE_ROUTINGS).optional(),
+    gifAssetId: gifAssetIdSchema,
+    gifPlacement: z.enum(EDGE_GIF_PLACEMENTS).optional(),
   })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, {
@@ -347,6 +397,76 @@ function parseOrThrow<T>(schema: z.ZodType<T>, raw: unknown, label: string): T {
     throw new CardError("invalid", `${label} is invalid (${detail}).`);
   }
   return result.data;
+}
+
+function validateDecorationGif(db: Database, assetId: string): void {
+  if (!isAssetId(assetId)) {
+    throw new CardError(
+      "invalid",
+      "gifAssetId must be a 64-character lowercase SHA-256 Asset id from this Garden.",
+    );
+  }
+  const meta = readAssetMeta(db, assetId);
+  if (!meta) {
+    throw new CardError("not_found", `GIF Asset ${assetId} was not found in this Garden.`);
+  }
+  if (meta.mime !== "image/gif") {
+    throw new CardError("invalid", `Asset ${assetId} is ${meta.mime}, not a GIF (image/gif).`);
+  }
+  if (meta.size > MAX_DECORATION_GIF_BYTES) {
+    throw new CardError(
+      "invalid",
+      `GIF Asset ${assetId} is ${meta.size} bytes; decoration GIFs are capped at 2 MB (${MAX_DECORATION_GIF_BYTES} bytes).`,
+    );
+  }
+  const stored = readAssetBytes(db, assetId);
+  const magic =
+    stored && stored.bytes.length >= 6 ? String.fromCharCode(...stored.bytes.subarray(0, 6)) : "";
+  if (magic !== "GIF87a" && magic !== "GIF89a") {
+    throw new CardError("invalid", `Asset ${assetId} is not a valid GIF.`);
+  }
+}
+
+/**
+ * Apply a GIF Decoration patch to a node or edge in place. `gifAssetId: null` removes
+ * the decoration; omitting gifAssetId keeps the current one. Returns true when touched.
+ */
+function applyDecoration<P extends string>(
+  db: Database,
+  target: { gifAssetId?: string; gifPlacement?: P },
+  patch: { gifAssetId?: string | null; gifPlacement?: P },
+  defaultPlacement: P,
+  elementLabel: string,
+): boolean {
+  const hasAssetField = patch.gifAssetId !== undefined;
+  const hasPlacementField = patch.gifPlacement !== undefined;
+  if (!hasAssetField && !hasPlacementField) return false;
+  if (hasAssetField && patch.gifAssetId === null) {
+    if (hasPlacementField) {
+      throw new CardError(
+        "invalid",
+        `Cannot set gifPlacement on ${elementLabel} without a gifAssetId.`,
+      );
+    }
+    const hadDecoration = target.gifAssetId !== undefined;
+    delete target.gifAssetId;
+    delete target.gifPlacement;
+    return hadDecoration;
+  }
+  if (hasAssetField && typeof patch.gifAssetId === "string") {
+    validateDecorationGif(db, patch.gifAssetId);
+    target.gifAssetId = patch.gifAssetId;
+  }
+  if (hasPlacementField) {
+    if (target.gifAssetId === undefined) {
+      throw new CardError("invalid", `gifPlacement requires a gifAssetId on ${elementLabel}.`);
+    }
+    target.gifPlacement = patch.gifPlacement as P;
+  }
+  if (target.gifAssetId !== undefined && target.gifPlacement === undefined) {
+    target.gifPlacement = defaultPlacement;
+  }
+  return true;
 }
 
 function inTransaction<T>(db: Database, fn: () => T): T {
@@ -663,6 +783,13 @@ export function addDiagramNodes(
         h,
       };
       if (input.style !== undefined) node.style = input.style;
+      applyDecoration(
+        db,
+        node,
+        { gifAssetId: input.gifAssetId, gifPlacement: input.gifPlacement },
+        DEFAULT_NODE_GIF_PLACEMENT,
+        `node ${node.id}`,
+      );
       graph.nodes.push(node);
       added.push(node);
     }
@@ -727,6 +854,13 @@ export function updateDiagramNodes(
       if (patch.y !== undefined) node.y = patch.y;
       if (patch.w !== undefined) node.w = patch.w;
       if (patch.h !== undefined) node.h = patch.h;
+      applyDecoration(
+        db,
+        node,
+        { gifAssetId: patch.gifAssetId, gifPlacement: patch.gifPlacement },
+        DEFAULT_NODE_GIF_PLACEMENT,
+        `node ${node.id}`,
+      );
       updatedNodes.push(node);
     }
     const before = snapshotDiagram(db, row.id);
@@ -788,6 +922,28 @@ export function connectDiagramNodes(
       }
       let id: string;
       if (input.id !== undefined) {
+        const existing = graph.edges.find((edge) => edge.id === input.id);
+        if (existing) {
+          if (existing.from !== input.from || existing.to !== input.to) {
+            throw new CardError(
+              "invalid",
+              `Edge ${input.id} already connects ${existing.from} to ${existing.to}; omit its id to add another edge.`,
+            );
+          }
+          if (input.label !== undefined) existing.label = input.label;
+          if (input.style !== undefined) existing.style = input.style;
+          if (input.arrow !== undefined) existing.arrow = input.arrow;
+          if (input.routing !== undefined) existing.routing = input.routing;
+          applyDecoration(
+            db,
+            existing,
+            { gifAssetId: input.gifAssetId, gifPlacement: input.gifPlacement },
+            DEFAULT_EDGE_GIF_PLACEMENT,
+            `edge ${existing.id}`,
+          );
+          added.push(existing);
+          continue;
+        }
         if (used.has(input.id)) {
           throw new CardError("invalid", `Element id ${input.id} already exists in this diagram.`);
         }
@@ -805,6 +961,13 @@ export function connectDiagramNodes(
         arrow: input.arrow ?? "forward",
         routing: input.routing ?? "elbow",
       };
+      applyDecoration(
+        db,
+        edge,
+        { gifAssetId: input.gifAssetId, gifPlacement: input.gifPlacement },
+        DEFAULT_EDGE_GIF_PLACEMENT,
+        `edge ${edge.id}`,
+      );
       graph.edges.push(edge);
       added.push(edge);
     }
@@ -862,6 +1025,13 @@ export function updateDiagramEdges(
       if (patch.style !== undefined) edge.style = patch.style;
       if (patch.arrow !== undefined) edge.arrow = patch.arrow;
       if (patch.routing !== undefined) edge.routing = patch.routing;
+      applyDecoration(
+        db,
+        edge,
+        { gifAssetId: patch.gifAssetId, gifPlacement: patch.gifPlacement },
+        DEFAULT_EDGE_GIF_PLACEMENT,
+        `edge ${edge.id}`,
+      );
       updatedEdges.push(edge);
     }
     const before = snapshotDiagram(db, row.id);

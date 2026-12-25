@@ -36,11 +36,23 @@ function edgeDeclaration(edge: DiagramEdge): string {
   return `  ${edge.from} ${edge.id}@${operator}${label} ${edge.to}`;
 }
 
-/** Deterministic Mermaid flowchart projection of a diagram graph. */
+/**
+ * Deterministic Mermaid flowchart projection of a diagram graph. GIF Decorations are
+ * canvas-only: they add at most one trailing `%% gif` comment and never change semantics.
+ */
 export function generateMermaid(graph: DiagramGraph): string {
   const lines = ["flowchart TB"];
   for (const node of graph.nodes) lines.push(nodeDeclaration(node.shape, node.id, node.label));
   for (const edge of graph.edges) lines.push(edgeDeclaration(edge));
+  const decorated = [
+    ...graph.nodes
+      .filter((node) => node.gifAssetId)
+      .map((node) => `${node.id}: ${node.gifPlacement ?? "tile"}`),
+    ...graph.edges
+      .filter((edge) => edge.gifAssetId)
+      .map((edge) => `${edge.id}: ${edge.gifPlacement ?? "midpoint"}`),
+  ];
+  if (decorated.length > 0) lines.push(`%% gif ${decorated.join(", ")}`);
   return lines.join("\n");
 }
 

@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import {
   apiBlob,
   apiGet,
+  apiRequest,
+  type AssetMeta,
+  type GifCacheResponse,
   type GifPackItem,
   type GifPackResponse,
   type GifSearchResponse,
@@ -10,7 +13,17 @@ import {
 import { kindMeta } from "./cardKinds";
 import { useAtrium } from "./store";
 
-function usePackPreview(token: string | null, itemId: string): string | null {
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function useBlobPreview(token: string | null, path: string): string | null {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -19,10 +32,7 @@ function usePackPreview(token: string | null, itemId: string): string | null {
     let objectUrl: string | null = null;
     void (async () => {
       try {
-        const blob = await apiBlob(
-          token,
-          `/api/gif-pack/items/${encodeURIComponent(itemId)}/preview`,
-        );
+        const blob = await apiBlob(token, path);
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -34,7 +44,7 @@ function usePackPreview(token: string | null, itemId: string): string | null {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [token, itemId]);
+  }, [token, path]);
 
   return url;
 }
@@ -50,7 +60,10 @@ function PackTile({
   disabled: boolean;
   onPick: () => void;
 }) {
-  const preview = usePackPreview(token, item.id);
+  const preview = useBlobPreview(
+    token,
+    `/api/gif-pack/items/${encodeURIComponent(item.id)}/preview`,
+  );
   return (
     <button
       type="button"
@@ -68,12 +81,45 @@ function PackTile({
   );
 }
 
+function AssetGifTile({
+  asset,
+  token,
+  disabled,
+  onPick,
+}: {
+  asset: AssetMeta;
+  token: string | null;
+  disabled: boolean;
+  onPick: () => void;
+}) {
+  const preview = useBlobPreview(token, `/api/assets/${encodeURIComponent(asset.id)}`);
+  const name = asset.filename ?? asset.id.slice(0, 12);
+  return (
+    <button
+      type="button"
+      className="gifTile"
+      aria-label={`Use GIF asset ${name}`}
+      disabled={disabled}
+      onClick={onPick}
+    >
+      <span className="gifThumb">
+        {preview ? <img src={preview} alt="" draggable={false} /> : null}
+      </span>
+      <span className="gifName">{name}</span>
+      <span className="gifAssetSize">{sizeLabel(asset.size)}</span>
+    </button>
+  );
+}
+
 export function GifPicker({
   onClose,
   getPlacement,
+  onPickAsset,
 }: {
   onClose: () => void;
-  getPlacement: (width: number, height: number) => { x: number; y: number };
+  getPlacement?: (width: number, height: number) => { x: number; y: number };
+  /** When set, picks resolve to a cached Asset id for a diagram Decoration instead of adding a Card. */
+  onPickAsset?: (assetId: string) => Promise<string | null>;
 }) {
   const token = useAtrium((state) => state.token);
   const gardenId = useAtrium((state) => state.gardenId);
@@ -93,6 +139,9 @@ export function GifPicker({
   const [searchedFor, setSearchedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assets, setAssets] = useState<AssetMeta[]>([]);
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const decorationMode = onPickAsset !== undefined;
 
   useEffect(() => {
     void loadSettings();
@@ -110,7 +159,7 @@ export function GifPicker({
         setPackError(null);
       } catch (error) {
         if (!cancelled) {
-          setPackError(error instanceof Error ? error.message : String(error));
+          setPackError(errorText(error));
         }
       }
     })();
@@ -118,6 +167,28 @@ export function GifPicker({
       cancelled = true;
     };
   }, [token]);
+
+  useEffect(() => {
+    if (!decorationMode || !token || !gardenId) return;
+    let cancelled = false;
+    setAssetsLoading(true);
+    void apiGet<{ assets: AssetMeta[] }>(
+      token,
+      `/api/gardens/${encodeURIComponent(gardenId)}/assets?mime=image/gif`,
+    )
+      .then((payload) => {
+        if (!cancelled) setAssets(payload.assets);
+      })
+      .catch((error) => {
+        if (!cancelled) setActionError(errorText(error));
+      })
+      .finally(() => {
+        if (!cancelled) setAssetsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [decorationMode, token, gardenId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -150,18 +221,44 @@ export function GifPicker({
       setResults(payload.results);
     } catch (error) {
       setResults([]);
-      setSearchError(error instanceof Error ? error.message : String(error));
+      setSearchError(errorText(error));
     } finally {
       setSearching(false);
     }
   }
 
+  async function finishAssetPick(assetId: string): Promise<void> {
+    if (!onPickAsset) return;
+    setActionError(null);
+    const error = await onPickAsset(assetId);
+    if (error) setActionError(error);
+    else onClose();
+  }
+
   async function pickPack(item: GifPackItem): Promise<void> {
-    if (busy) return;
-    const meta = kindMeta("gif");
-    const position = getPlacement(meta.defaultW, meta.defaultH);
+    if (busy || !token || !gardenId) return;
     setBusy(true);
     setActionError(null);
+    if (onPickAsset) {
+      try {
+        const payload = await apiRequest<GifCacheResponse>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/gif-pack/${encodeURIComponent(item.id)}/cache`,
+          { method: "POST" },
+        );
+        await finishAssetPick(payload.asset.id);
+      } catch (error) {
+        setActionError(errorText(error));
+      }
+      setBusy(false);
+      return;
+    }
+    if (!getPlacement) {
+      setBusy(false);
+      return;
+    }
+    const meta = kindMeta("gif");
+    const position = getPlacement(meta.defaultW, meta.defaultH);
     const error = await addGifFromPack(item.id, position.x, position.y);
     setBusy(false);
     if (error) setActionError(error);
@@ -169,11 +266,29 @@ export function GifPicker({
   }
 
   async function pickResult(result: GifSearchResult): Promise<void> {
-    if (busy) return;
-    const meta = kindMeta("gif");
-    const position = getPlacement(meta.defaultW, meta.defaultH);
+    if (busy || !token || !gardenId) return;
     setBusy(true);
     setActionError(null);
+    if (onPickAsset) {
+      try {
+        const payload = await apiRequest<GifCacheResponse>(
+          token,
+          `/api/gardens/${encodeURIComponent(gardenId)}/gifs/cache`,
+          { method: "POST", body: { source: { id: result.id, url: result.url } } },
+        );
+        await finishAssetPick(payload.asset.id);
+      } catch (error) {
+        setActionError(errorText(error));
+      }
+      setBusy(false);
+      return;
+    }
+    if (!getPlacement) {
+      setBusy(false);
+      return;
+    }
+    const meta = kindMeta("gif");
+    const position = getPlacement(meta.defaultW, meta.defaultH);
     const error = await addGifFromProvider(
       { id: result.id, url: result.url },
       position.x,
@@ -182,6 +297,13 @@ export function GifPicker({
     setBusy(false);
     if (error) setActionError(error);
     else onClose();
+  }
+
+  async function pickAsset(asset: AssetMeta): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    await finishAssetPick(asset.id);
+    setBusy(false);
   }
 
   return (
@@ -203,7 +325,11 @@ export function GifPicker({
         <header className="gifHead">
           <div>
             <h2 className="gifTitle">GIF picker</h2>
-            <span className="gifSub">Local pack and online search</span>
+            <span className="gifSub">
+              {decorationMode
+                ? "GIF Decorations from Assets, local pack and online search"
+                : "Local pack and online search"}
+            </span>
           </div>
           <button
             type="button"
@@ -219,6 +345,29 @@ export function GifPicker({
             <p className="gifError" role="alert">
               {packError}
             </p>
+          ) : null}
+
+          {decorationMode ? (
+            <section className="gifSection" aria-label="From Assets">
+              <h3>From Assets</h3>
+              {assetsLoading ? (
+                <p className="gifHint">Loading GIF Assets…</p>
+              ) : assets.length > 0 ? (
+                <div className="gifGrid">
+                  {assets.map((asset) => (
+                    <AssetGifTile
+                      key={asset.id}
+                      asset={asset}
+                      token={token}
+                      disabled={busy}
+                      onPick={() => void pickAsset(asset)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="gifHint">No GIF Assets in this Garden yet.</p>
+              )}
+            </section>
           ) : null}
 
           <section className="gifSection" aria-label="Local pack">
